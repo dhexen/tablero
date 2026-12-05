@@ -47,9 +47,9 @@ tasks:
     title: Crear tareas nuevas desde el tablero (también desde el móvil)
     description: "Botón «Nueva tarea» en el tablero: eliges proyecto, escribes título, qué se pide, por qué y prioridad, y se añade como pendiente al .board/tasks.yaml de ese repo con un commit vía la API de GitHub."
     why: "Apuntar ideas en cuanto se te ocurren, normalmente desde el móvil, sin abrir el repo ni un editor. Es además la base para poder mover tarjetas desde el tablero."
-    status: revision
+    status: hecho
     area: frontend
-    notes: "Necesita un token con «Contents: Read and write» (cámbialo en Configurar). La tarea se añade como texto al final de «tasks», sin reescribir el fichero, y se comprueba antes de subir; si el fichero cambió a la vez, reintenta hasta 3 veces. Probado con los tasks.yaml de todos los repos; falta probarlo de verdad desde el móvil."
+    notes: "Necesita un token con «Contents: Read and write» (cámbialo en Configurar). La tarea se añade como texto al final de «tasks», sin reescribir el fichero, y se comprueba antes de subir; si el fichero cambió a la vez, reintenta hasta 3 veces. Probado con los tasks.yaml de todos los repos y desde el móvil."
     updated: 2026-12-05
     subtasks:
       - title: Formulario de nueva tarea con selector de proyecto
@@ -59,9 +59,4 @@ tasks:
       - title: Reintentar si el fichero cambió a la vez (conflicto de sha)
         status: hecho
       - title: Probarlo desde el móvil
-        status: pendiente
-  - id: T-005
-    title: "Test"
-    description: "Es un test"
-    status: pendiente
-    updated: 2026-12-05
+        status: hecho
