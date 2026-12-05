@@ -79,3 +79,8 @@ tasks:
         status: hecho
       - title: Instalarlo en el PC Linux y probar con una tarea real
         status: pendiente
+  - id: T-006
+    title: "test"
+    description: "crea un readme que ponga \"hola\""
+    status: pendiente
+    updated: 2026-12-05
