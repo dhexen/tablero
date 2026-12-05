@@ -60,3 +60,21 @@ tasks:
         status: hecho
       - title: Probarlo desde el móvil
         status: hecho
+  - id: T-005
+    title: Mover tarjetas desde el tablero y que un PC Linux de casa trabaje solo en ellas
+    description: "Mover tareas entre columnas desde el tablero (arrastrando, o con botones en la ficha en el móvil). Al pasar una a «En curso» queda en cola; un servicio en el PC Linux (192.168.1.138) la recoge, abre VS Code, lanza Claude Code sin supervisión en una rama aparte, abre un pull request y la pasa a «En revisión»."
+    why: "Poder lanzar trabajo desde el móvil sin estar delante del ordenador, y encontrarlo hecho y listo para revisar."
+    status: en_curso
+    area: agente
+    updated: 2026-12-05
+    subtasks:
+      - title: Mover tareas desde el tablero (arrastrar y botones en la ficha)
+        status: pendiente
+      - title: Mostrar en la tarjeta el estado del PC y el enlace al pull request
+        status: pendiente
+      - title: Agente para Linux que recoge tareas en cola y lanza Claude Code
+        status: pendiente
+      - title: Instalador como servicio de systemd
+        status: pendiente
+      - title: Instalarlo en el PC Linux y probar con una tarea real
+        status: pendiente
