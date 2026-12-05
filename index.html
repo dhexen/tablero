@@ -40,7 +40,7 @@
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:400 15px/1.45 var(--font);-webkit-font-smoothing:antialiased}
-button,input,textarea{font:inherit;color:inherit}
+button,input,textarea,select{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 a{color:var(--accent)}
 .wrap{max-width:1480px;margin:0 auto;padding:20px clamp(16px,3vw,32px) 48px;display:flex;flex-direction:column;gap:18px}
@@ -149,6 +149,20 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
 .cfg .row .spacer{flex:1}
 .cfg .status{font-size:13px;color:var(--muted);min-height:1.4em}
 .cfg .status.err{color:var(--err-ink)}
+.cfg select{border:1px solid var(--line);border-radius:7px;padding:8px 10px;background:var(--bg);font-size:14px;width:100%}
+.nt input,.nt textarea,.nt select{font-family:var(--font);font-size:15px}
+.nt textarea{min-height:64px}
+.nt .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.nt .req{color:var(--err-ink)}
+/* En el móvil: campos a 16px para que iOS no haga zoom al escribir, y la ficha a pantalla casi completa. */
+@media (max-width:560px){
+  .nt input,.nt textarea,.nt select{font-size:16px}
+  .nt .pair{grid-template-columns:1fr}
+  .top .actions{margin-left:0;width:100%}
+  .top .actions .btn{flex:1}
+}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:8px;padding:10px 16px;font-size:14px;box-shadow:0 4px 18px rgb(0 0 0 / .25);max-width:calc(100vw - 32px);z-index:10}
+.toast[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -157,6 +171,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <h1>Tablero de proyectos</h1>
     <span class="meta" id="meta"></span>
     <div class="actions">
+      <button class="btn primary" id="btn-new" type="button">+ Nueva tarea</button>
       <button class="btn" id="btn-refresh" type="button">Actualizar</button>
       <button class="btn" id="btn-config" type="button">Configurar</button>
     </div>
@@ -179,7 +194,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <h2>Conectar con GitHub</h2>
     <label for="cfg-token">Token de acceso
       <input id="cfg-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
-      <small>Token «fine-grained» con permiso <b>Contents: Read-only</b> sobre tus repos. Se guarda solo en este navegador y solo se envía a api.github.com.</small>
+      <small>Token «fine-grained» sobre tus repos con permiso <b>Contents: Read and write</b> (con <b>Read-only</b> se ve el tablero pero no se pueden crear tareas). Se guarda solo en este navegador y solo se envía a api.github.com.</small>
     </label>
     <label for="cfg-repos">Repos con tablero
       <textarea id="cfg-repos" spellcheck="false" placeholder="usuario/repo-uno&#10;usuario/repo-dos"></textarea>
@@ -197,6 +212,40 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     </div>
   </form>
 </dialog>
+
+<dialog id="new-dlg">
+  <form class="cfg nt" id="new-form">
+    <h2>Nueva tarea</h2>
+    <label for="new-repo">Proyecto
+      <select id="new-repo"></select>
+    </label>
+    <label for="new-title">Título <span class="req" aria-hidden="true">*</span>
+      <input id="new-title" type="text" required maxlength="200" autocomplete="off" placeholder="Qué hay que hacer, en una línea">
+    </label>
+    <label for="new-desc">Qué se pide
+      <textarea id="new-desc" rows="3" placeholder="1-3 frases que entienda alguien que no conoce el proyecto"></textarea>
+    </label>
+    <label for="new-why">Por qué
+      <textarea id="new-why" rows="2" placeholder="El problema o la idea que lo motiva"></textarea>
+    </label>
+    <div class="pair">
+      <label for="new-prio">Prioridad
+        <select id="new-prio"><option value="">Sin indicar</option><option value="alta">Alta</option><option value="media">Media</option><option value="baja">Baja</option></select>
+      </label>
+      <label for="new-area">Área
+        <input id="new-area" type="text" maxlength="40" autocomplete="off" placeholder="opcional">
+      </label>
+    </div>
+    <span class="status" id="new-status" role="status"></span>
+    <div class="row">
+      <span class="spacer"></span>
+      <button class="btn" type="button" id="new-cancel">Cancelar</button>
+      <button class="btn primary" type="submit" id="new-save">Crear en pendiente</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
 
 <dialog id="task-dlg" class="task-dlg" aria-labelledby="task-dlg-title">
   <div id="task-body"></div>
@@ -320,6 +369,107 @@ async function listMyRepos(token) {
     if (list.length < 100) break;
   }
   return all;
+}
+
+/* ---------- escribir en GitHub ---------- */
+function b64ToText(b64) {
+  const bin = atob(String(b64).replace(/\s/g, ""));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder("utf-8").decode(bytes);
+}
+function textToB64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+async function fetchBoardFile(repo, token) {
+  let res;
+  try { res = await fetch(`https://api.github.com/repos/${repo}/contents/${BOARD_PATH}`, { headers: ghHeaders(token, false), cache: "no-store" }); }
+  catch (_) { throw new Error("No se pudo conectar con GitHub. Revisa tu conexión."); }
+  if (res.status === 401) throw new Error("El token no es válido o ha caducado. Crea uno nuevo en Configurar.");
+  if (res.status === 404) throw new Error(`No encuentro ${BOARD_PATH} en ${repo}.`);
+  if (!res.ok) throw new Error(`GitHub respondió con el error ${res.status}.`);
+  const j = await res.json();
+  return { sha: j.sha, text: b64ToText(j.content) };
+}
+async function putBoardFile(repo, token, text, sha, message) {
+  let res;
+  try {
+    res = await fetch(`https://api.github.com/repos/${repo}/contents/${BOARD_PATH}`, {
+      method: "PUT", headers: { ...ghHeaders(token, false), "Content-Type": "application/json" },
+      body: JSON.stringify({ message, content: textToB64(text), sha }),
+    });
+  } catch (_) { throw new Error("No se pudo conectar con GitHub. Revisa tu conexión."); }
+  if (res.ok) return;
+  if (res.status === 409 || res.status === 422) { const e = new Error("El fichero cambió mientras guardaba."); e.conflict = true; throw e; }
+  if (res.status === 401) throw new Error("El token no es válido o ha caducado. Crea uno nuevo en Configurar.");
+  if (res.status === 403 || res.status === 404) throw new Error("El token no tiene permiso de escritura en este repo. En GitHub, dale «Contents: Read and write» y vuelve a pegarlo en Configurar.");
+  throw new Error(`GitHub respondió con el error ${res.status}.`);
+}
+
+/* Añade una tarea al final de la lista «tasks» como texto, sin reescribir el
+   fichero: así se conservan los comentarios, el orden y el formato que hayan
+   dejado otras sesiones. Los textos van entre comillas dobles con escapes
+   JSON, que también son YAML válido. Comprueba el resultado antes de subirlo. */
+function nextTaskId(tasks) {
+  let max = 0;
+  for (const t of tasks) { const m = /^T-(\d+)$/i.exec(String(t && t.id != null ? t.id : "")); if (m) max = Math.max(max, Number(m[1])); }
+  return `T-${String(max + 1).padStart(3, "0")}`;
+}
+function appendTask(text, fields) {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const doc = jsyaml.load(text);
+  if (!doc || typeof doc !== "object") throw new Error("El tasks.yaml de este repo no tiene el formato esperado.");
+  const before = Array.isArray(doc.tasks) ? doc.tasks.length : 0;
+  const id = nextTaskId(doc.tasks || []);
+  const lines = text.split(/\r?\n/);
+  if (lines.length && lines[lines.length - 1] === "") lines.pop();
+  let ti = lines.findIndex((l) => /^tasks:\s*(\[\s*\])?\s*(#.*)?$/.test(l));
+  if (ti < 0) { lines.push("tasks:"); ti = lines.length - 1; }
+  else lines[ti] = "tasks:";
+  let end = lines.length;
+  for (let j = ti + 1; j < lines.length; j++) if (/^[^\s#-]/.test(lines[j])) { end = j; break; }
+  let at = end;
+  while (at - 1 > ti && /^\s*(#.*)?$/.test(lines[at - 1])) at--;
+  let indent = "  ";
+  for (let j = ti + 1; j < end; j++) { const m = /^(\s*)- /.exec(lines[j]); if (m) { indent = m[1]; break; } }
+  const q = (v) => JSON.stringify(String(v));
+  const f = indent + "  ";
+  const block = [`${indent}- id: ${id}`, `${f}title: ${q(fields.title)}`];
+  if (fields.description) block.push(`${f}description: ${q(fields.description)}`);
+  if (fields.why) block.push(`${f}why: ${q(fields.why)}`);
+  block.push(`${f}status: pendiente`);
+  if (fields.priority) block.push(`${f}priority: ${fields.priority}`);
+  if (fields.area) block.push(`${f}area: ${q(fields.area)}`);
+  block.push(`${f}updated: ${todayISO()}`);
+  lines.splice(at, 0, ...block);
+  const hi = lines.findIndex((l) => /^updated:/.test(l));
+  if (hi >= 0 && hi < ti) lines[hi] = `updated: ${todayISO()}`;
+  const out = lines.join(eol) + eol;
+  let check;
+  try { check = jsyaml.load(out); } catch (_) { check = null; }
+  const last = check && Array.isArray(check.tasks) ? check.tasks[check.tasks.length - 1] : null;
+  if (!last || check.tasks.length !== before + 1 || String(last.id) !== id || last.title !== fields.title)
+    throw new Error("No he sabido añadir la tarea sin estropear el tasks.yaml de este repo; no he guardado nada.");
+  return { text: out, id };
+}
+async function createTask(repo, fields) {
+  for (let attempt = 1; ; attempt++) {
+    const { sha, text } = await fetchBoardFile(repo, config.token);
+    const { text: out, id } = appendTask(text, fields);
+    try {
+      await putBoardFile(repo, config.token, out, sha, `Tablero: nueva tarea ${id} «${fields.title}»`);
+      return { id, text: out };
+    } catch (e) {
+      if (!e.conflict || attempt >= 3) throw e;
+    }
+  }
 }
 
 /* ---------- formato del tablero ---------- */
@@ -629,6 +779,63 @@ $("cfg-form").addEventListener("submit", (e) => {
   config = { token, repos: ok };
   if (!saveConfig()) { setStatus("Este navegador no deja guardar datos; la configuración durará hasta que cierres la pestaña.", true); }
   closeConfig(); refresh();
+});
+
+/* ---------- nueva tarea ---------- */
+const LAST_REPO_KEY = "tablero.lastRepo";
+let toastTimer = null;
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+}
+function setNewStatus(msg, isErr) { const s = $("new-status"); s.textContent = msg || ""; s.className = "status" + (isErr ? " err" : ""); }
+function openNewTask() {
+  if (state.demo) { openConfig(); setStatus("Conecta GitHub para poder crear tareas en tus repos."); return; }
+  if (!state.projects.length) { toast("No hay ningún proyecto cargado todavía."); return; }
+  const sel = $("new-repo");
+  let last = null; try { last = localStorage.getItem(LAST_REPO_KEY); } catch (_) {}
+  const pick = state.selected || (state.projects.some((p) => p.repo === last) ? last : state.projects[0].repo);
+  sel.replaceChildren(...state.projects.slice().sort((a, b) => a.name.localeCompare(b.name, "es"))
+    .map((p) => h("option", { value: p.repo, selected: p.repo === pick }, p.name === p.repo.split("/")[1] ? p.name : `${p.name} (${p.repo.split("/")[1]})`)));
+  sel.value = pick;
+  for (const id of ["new-title", "new-desc", "new-why", "new-area"]) $(id).value = "";
+  $("new-prio").value = "";
+  setNewStatus("");
+  $("new-save").disabled = false;
+  const dlg = $("new-dlg");
+  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+  $("new-title").focus();
+}
+function closeNewTask() { const dlg = $("new-dlg"); if (dlg.open && dlg.close) dlg.close(); else dlg.removeAttribute("open"); }
+$("btn-new").addEventListener("click", openNewTask);
+$("new-cancel").addEventListener("click", closeNewTask);
+$("new-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const repo = $("new-repo").value;
+  const one = (v) => v.replace(/\s+/g, " ").trim();
+  const fields = {
+    title: one($("new-title").value),
+    description: $("new-desc").value.trim(),
+    why: $("new-why").value.trim(),
+    priority: $("new-prio").value,
+    area: one($("new-area").value),
+  };
+  if (!fields.title) { setNewStatus("Falta el título.", true); $("new-title").focus(); return; }
+  const btn = $("new-save"); btn.disabled = true;
+  setNewStatus("Guardando en GitHub…");
+  try {
+    const { id, text } = await createTask(repo, fields);
+    try { localStorage.setItem(LAST_REPO_KEY, repo); } catch (_) {}
+    // Pinto el fichero que acabo de subir: la API puede tardar unos segundos en devolver la versión nueva.
+    const i = state.projects.findIndex((p) => p.repo === repo);
+    if (i >= 0) { try { state.projects[i] = parseBoard(text, repo); } catch (_) {} }
+    renderAll();
+    closeNewTask();
+    toast(`${id} creada en ${state.projects[i] ? state.projects[i].name : repo}.`);
+  } catch (err) {
+    setNewStatus(err.message, true);
+    btn.disabled = false;
+  }
 });
 
 loadConfig();
