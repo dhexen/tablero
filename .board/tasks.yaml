@@ -82,5 +82,6 @@ tasks:
   - id: T-006
     title: "test"
     description: "crea un readme que ponga \"hola\""
-    status: pendiente
+    status: en_curso
     updated: 2026-12-05
+    agent: cola
