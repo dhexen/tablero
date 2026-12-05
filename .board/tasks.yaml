@@ -82,7 +82,8 @@ tasks:
   - id: T-006
     title: "test"
     description: "crea un readme que ponga \"hola\""
-    status: en_curso
+    status: revision
     updated: 2026-12-05
-    agent: trabajando
-    agent_notes: "05/12 22:48 · Terminó con problemas. Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs\n\n(No hay cambios: no he abierto pull request.)"
+    agent: hecho
+    agent_notes: "05/12 23:01 · Terminado. **T-006: README con «hola»**\n\nHe añadido la línea «hola» al `README.md` de la raíz, debajo del título `# tablero` y separada de él por una línea en blanco. Está en dos commits en la rama `agente/t-006-test`.\n\n**Decisión:** ya había un `README.md` en la raíz que solo tenía `# tablero`. En vez de crear otro o borrar lo que había, he dejado el título y he puesto «hola» debajo.\n\n**Comprobado:** solo he mirado que el fichero queda bien. No he ejecutado tests ni build porque el proyecto no tiene ni unos ni otro (es `index.html` y el script de `agente/`).\n\n**Para revisar:** si querías que el README pusiera **solo** «hola», sin el título, basta con quitar la primera línea.\n\n(Coste aproximado: 0.11 USD)"
+    pr: "https://github.com/dhexen/tablero/pull/1"
