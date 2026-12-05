@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tablero de proyectos</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Plan: herramienta de escaneo. Franja de proyectos arriba (resumen), cuatro columnas debajo (detalle).
+   El color de estado es semántico; el acento solo marca lo interactivo. */
+:root{
+  --bg:#f3f4f7; --surface:#ffffff; --sunken:#e8eaf0; --ink:#1b2130; --muted:#5d6678; --line:#d5d9e3;
+  --accent:#3046c9; --on-accent:#ffffff;
+  --s-pendiente:#6b7487; --s-en_curso:#2166d1; --s-revision:#b06a00; --s-hecho:#1f8a55;
+  --warn-bg:#fff0d2; --warn-ink:#875000; --err-bg:#fde5e3; --err-ink:#9b2218;
+  --font:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SF Mono",Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#12151c; --surface:#1b1f2a; --sunken:#0c0f15; --ink:#e7eaf2; --muted:#98a1b5; --line:#2c3242;
+    --accent:#95a5ff; --on-accent:#10131c;
+    --s-pendiente:#8b94a8; --s-en_curso:#5b9cff; --s-revision:#e0a040; --s-hecho:#4cc38a;
+    --warn-bg:#3a2c10; --warn-ink:#f0c070; --err-bg:#3d1a17; --err-ink:#ffaca3;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#12151c; --surface:#1b1f2a; --sunken:#0c0f15; --ink:#e7eaf2; --muted:#98a1b5; --line:#2c3242;
+  --accent:#95a5ff; --on-accent:#10131c;
+  --s-pendiente:#8b94a8; --s-en_curso:#5b9cff; --s-revision:#e0a040; --s-hecho:#4cc38a;
+  --warn-bg:#3a2c10; --warn-ink:#f0c070; --err-bg:#3d1a17; --err-ink:#ffaca3;
+  color-scheme:dark;
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 15px/1.45 var(--font);-webkit-font-smoothing:antialiased}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a{color:var(--accent)}
+.wrap{max-width:1480px;margin:0 auto;padding:20px clamp(16px,3vw,32px) 48px;display:flex;flex-direction:column;gap:18px}
+
+/* Cabecera */
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
+.top h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em}
+.top .meta{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.top .actions{margin-left:auto;display:flex;gap:8px}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:7px;padding:7px 13px;cursor:pointer;font-weight:500;font-size:14px}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.ghost{background:transparent}
+.btn:disabled{opacity:.55;cursor:default}
+
+.banner{background:var(--warn-bg);color:var(--warn-ink);border-radius:8px;padding:10px 14px;font-size:14px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.banner strong{font-weight:600}
+.banner button{margin-left:auto}
+
+/* Franja de proyectos */
+.projects{display:flex;flex-wrap:wrap;gap:8px}
+.proj{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 12px;cursor:pointer;text-align:left;min-width:150px;max-width:260px;display:flex;flex-direction:column;gap:6px}
+.proj:hover{border-color:var(--accent)}
+.proj[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.proj .name{display:flex;align-items:center;gap:7px;font-weight:600;font-size:14px;overflow-wrap:anywhere}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--pc,var(--muted));flex:none}
+.bar{display:flex;height:5px;border-radius:3px;overflow:hidden;background:var(--sunken);gap:1px}
+.bar span{min-width:0}
+.proj .sub{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.tools input[type=search]{flex:1 1 240px;max-width:380px;border:1px solid var(--line);background:var(--surface);border-radius:7px;padding:7px 11px}
+.tools .count{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+
+/* Tablero */
+.board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:start}
+@media (max-width:1000px){.board{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){.board{grid-template-columns:minmax(0,1fr)}}
+.col{background:var(--sunken);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:9px;border-top:3px solid var(--sc)}
+.col header{display:flex;align-items:baseline;gap:8px;padding:2px 4px}
+.col h2{font-size:14px;font-weight:600;margin:0;color:var(--sc)}
+.col .n{font:500 13px var(--mono);color:var(--muted)}
+.col .hint{margin-left:auto;font-size:12px;color:var(--muted)}
+.empty{color:var(--muted);font-size:13px;padding:10px 4px}
+
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.card .head{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+.card .head a{color:inherit;text-decoration:none;font-weight:500;overflow-wrap:anywhere}
+.card .head a:hover{color:var(--accent);text-decoration:underline}
+.card .id{margin-left:auto;font-family:var(--mono);flex:none}
+.card .title{font-weight:500;overflow-wrap:anywhere}
+.card .foot{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.pill{border-radius:99px;padding:1px 8px;border:1px solid var(--line);font-size:12px;white-space:nowrap}
+.pill.alta{border-color:var(--err-ink);color:var(--err-ink);font-weight:500}
+.pill.stale{background:var(--warn-bg);border-color:transparent;color:var(--warn-ink);font-weight:500}
+.card details{font-size:13px}
+.card summary{cursor:pointer;color:var(--muted);font-size:12px}
+.card details p{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.more{align-self:flex-start}
+
+.problems{border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:var(--surface);font-size:13px}
+.problems h3{margin:0 0 6px;font-size:13px;font-weight:600}
+.problems ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px}
+.problems code{font-family:var(--mono)}
+
+/* Configuración */
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);padding:0;width:min(560px,calc(100vw - 32px))}
+dialog::backdrop{background:rgb(0 0 0 / .45)}
+.cfg{display:flex;flex-direction:column;gap:14px;padding:20px}
+.cfg h2{margin:0;font-size:18px;font-weight:600}
+.cfg label{display:flex;flex-direction:column;gap:5px;font-weight:500;font-size:14px}
+.cfg small{font-weight:400;color:var(--muted);font-size:12.5px}
+.cfg input,.cfg textarea{border:1px solid var(--line);border-radius:7px;padding:8px 10px;background:var(--bg);font-family:var(--mono);font-size:13px;width:100%}
+.cfg textarea{min-height:120px;resize:vertical}
+.cfg .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cfg .row .spacer{flex:1}
+.cfg .status{font-size:13px;color:var(--muted);min-height:1.4em}
+.cfg .status.err{color:var(--err-ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>Tablero de proyectos</h1>
+    <span class="meta" id="meta"></span>
+    <div class="actions">
+      <button class="btn" id="btn-refresh" type="button">Actualizar</button>
+      <button class="btn" id="btn-config" type="button">Configurar</button>
+    </div>
+  </div>
+
+  <div id="banner"></div>
+  <div class="projects" id="projects" aria-label="Proyectos"></div>
+
+  <div class="tools">
+    <input type="search" id="search" placeholder="Buscar en títulos, notas o IDs" aria-label="Buscar tareas">
+    <span class="count" id="count"></span>
+  </div>
+
+  <div class="board" id="board"></div>
+  <div id="problems"></div>
+</div>
+
+<dialog id="dlg">
+  <form class="cfg" id="cfg-form">
+    <h2>Conectar con GitHub</h2>
+    <label for="cfg-token">Token de acceso
+      <input id="cfg-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
+      <small>Token «fine-grained» con permiso <b>Contents: Read-only</b> sobre tus repos. Se guarda solo en este navegador y solo se envía a api.github.com.</small>
+    </label>
+    <label for="cfg-repos">Repos con tablero
+      <textarea id="cfg-repos" spellcheck="false" placeholder="usuario/repo-uno&#10;usuario/repo-dos"></textarea>
+      <small>Uno por línea, como <b>usuario/repo</b>. De cada uno se lee <b>.board/tasks.yaml</b>.</small>
+    </label>
+    <div class="row">
+      <button class="btn" type="button" id="cfg-discover">Buscar en todos mis repos</button>
+      <span class="status" id="cfg-status" role="status"></span>
+    </div>
+    <div class="row">
+      <button class="btn ghost" type="button" id="cfg-clear">Borrar configuración</button>
+      <span class="spacer"></span>
+      <button class="btn" type="button" id="cfg-cancel">Cancelar</button>
+      <button class="btn primary" type="submit">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
+<script>
+"use strict";
+const BOARD_PATH = ".board/tasks.yaml";
+const LS_KEY = "tablero.config.v1";
+const STALE_DAYS = 14;      // «en curso» o «en revisión» sin tocar durante más de estos días
+const DONE_VISIBLE = 8;
+
+const STATUSES = [
+  { key: "pendiente", label: "Pendiente",   hint: "sin empezar" },
+  { key: "en_curso",  label: "En curso",    hint: "a medias" },
+  { key: "revision",  label: "En revisión", hint: "falta revisar" },
+  { key: "hecho",     label: "Hecho",       hint: "terminado" },
+];
+const ALIASES = {
+  pendiente: "pendiente", todo: "pendiente", to_do: "pendiente", backlog: "pendiente", pending: "pendiente",
+  en_curso: "en_curso", doing: "en_curso", in_progress: "en_curso", wip: "en_curso", haciendo: "en_curso", a_medias: "en_curso",
+  revision: "revision", en_revision: "revision", review: "revision", in_review: "revision",
+  hecho: "hecho", done: "hecho", terminado: "hecho", completado: "hecho",
+};
+const PRIO = { alta: 0, high: 0, media: 1, medium: 1, baja: 2, low: 2 };
+const HUES = [222, 158, 28, 286, 192, 344, 96, 50];
+
+let config = { token: "", repos: [] };
+const state = { projects: [], problems: [], selected: null, query: "", demo: false, loading: false, loadedAt: null, showAllDone: false };
+
+/* ---------- utilidades ---------- */
+const $ = (id) => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "style") e.style.cssText = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return e;
+}
+function fold(v) {
+  return String(v ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
+}
+function normStatus(v) { return ALIASES[fold(v).replace(/[\s-]+/g, "_")] || null; }
+function toDate(v) {
+  if (v == null || v === "") return null;
+  const d = v instanceof Date ? v : new Date(v);
+  return isNaN(d) ? null : d;
+}
+function daysSince(d) {
+  if (!d) return null;
+  const a = new Date(); a.setHours(0, 0, 0, 0);
+  const b = new Date(d); b.setHours(0, 0, 0, 0);
+  return Math.max(0, Math.round((a - b) / 864e5));
+}
+function ago(d) {
+  const n = daysSince(d);
+  if (n == null) return "";
+  if (n === 0) return "hoy";
+  if (n === 1) return "ayer";
+  if (n < 60) return `hace ${n} días`;
+  return `hace ${Math.round(n / 30)} meses`;
+}
+async function pool(items, n, fn) {
+  const out = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); }
+  }));
+  return out;
+}
+function loadConfig() {
+  try {
+    const c = JSON.parse(localStorage.getItem(LS_KEY) || "null");
+    if (c && typeof c === "object") config = { token: String(c.token || ""), repos: Array.isArray(c.repos) ? c.repos.map(String) : [] };
+  } catch (_) {}
+}
+function saveConfig() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(config)); return true; } catch (_) { return false; }
+}
+function parseRepoList(text) {
+  const ok = [], bad = [];
+  for (const raw of text.split(/[\n,]+/)) {
+    const s = raw.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/, "").replace(/\/+$/, "");
+    if (!s) continue;
+    (/^[\w.-]+\/[\w.-]+$/.test(s) ? ok : bad).push(s);
+  }
+  return { ok: [...new Set(ok)], bad };
+}
+
+/* ---------- GitHub ---------- */
+function ghHeaders(token, raw) {
+  return { Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json", Authorization: `Bearer ${token}` };
+}
+async function fetchBoardText(repo, token) {
+  let res;
+  try {
+    res = await fetch(`https://api.github.com/repos/${repo}/contents/${BOARD_PATH}`, { headers: ghHeaders(token, true), cache: "no-store" });
+  } catch (_) { throw new Error("No se pudo conectar con GitHub. Revisa tu conexión."); }
+  if (res.ok) return res.text();
+  if (res.status === 401) { const e = new Error("El token no es válido o ha caducado. Crea uno nuevo en Configurar."); e.fatal = true; throw e; }
+  if (res.status === 404) { const e = new Error(`No existe ${BOARD_PATH}, o el token no tiene acceso a este repo.`); e.missing = true; throw e; }
+  if (res.status === 403 || res.status === 429) throw new Error("GitHub ha limitado las peticiones. Espera unos minutos y pulsa Actualizar.");
+  throw new Error(`GitHub respondió con el error ${res.status}.`);
+}
+async function listMyRepos(token) {
+  const all = [];
+  for (let page = 1; page <= 10; page++) {
+    const res = await fetch(`https://api.github.com/user/repos?per_page=100&page=${page}&sort=pushed`, { headers: ghHeaders(token, false), cache: "no-store" });
+    if (res.status === 401) throw new Error("El token no es válido o ha caducado.");
+    if (!res.ok) throw new Error(`GitHub respondió con el error ${res.status}.`);
+    const list = await res.json();
+    for (const r of list) if (!r.archived) all.push(r.full_name);
+    if (list.length < 100) break;
+  }
+  return all;
+}
+
+/* ---------- formato del tablero ---------- */
+function parseBoard(text, repo) {
+  let doc;
+  try { doc = jsyaml.load(text); } catch (e) { throw new Error("El YAML no es válido: " + String(e.message || e).split("\n")[0]); }
+  if (!doc || typeof doc !== "object" || !Array.isArray(doc.tasks)) throw new Error("Falta la lista «tasks» en el fichero.");
+  let unknown = 0;
+  const tasks = doc.tasks.filter((t) => t && typeof t === "object" && t.title != null).map((t) => {
+    let status = normStatus(t.status);
+    if (!status) { unknown++; status = "pendiente"; }
+    return {
+      repo, status,
+      id: t.id != null ? String(t.id) : "",
+      title: String(t.title),
+      priority: fold(t.priority),
+      area: t.area != null ? String(t.area) : "",
+      notes: t.notes != null ? String(t.notes) : "",
+      updated: toDate(t.updated),
+    };
+  });
+  const latest = tasks.reduce((m, t) => (t.updated && (!m || t.updated > m) ? t.updated : m), null);
+  return {
+    repo, tasks, unknown,
+    name: doc.project != null ? String(doc.project) : repo.split("/")[1],
+    description: doc.description != null ? String(doc.description) : "",
+    updated: toDate(doc.updated) || latest,
+  };
+}
+
+function sampleProjects() {
+  const d = (n) => { const x = new Date(); x.setDate(x.getDate() - n); return x; };
+  const mk = (repo, name, rows) => ({
+    repo, name, description: "", unknown: 0, updated: d(Math.min(...rows.map((r) => r[4]))),
+    tasks: rows.map(([id, title, status, priority, days, notes, area]) => ({ repo, id, title, status, priority, updated: d(days), notes: notes || "", area: area || "" })),
+  });
+  return [
+    mk("ejemplo/api-gastos", "API de gastos", [
+      ["T-014", "Endpoint de exportación a CSV", "en_curso", "alta", 2, "Falta paginar cuando hay más de 10.000 filas.", "api"],
+      ["T-013", "Migrar autenticación a tokens con caducidad", "revision", "alta", 5, "Probar el flujo de renovación antes de fusionar.", "auth"],
+      ["T-015", "Tests de integración del módulo de categorías", "pendiente", "media", 9, "", "tests"],
+      ["T-016", "Documentar variables de entorno en el README", "pendiente", "baja", 12, "", "docs"],
+      ["T-011", "Esquema de base de datos y migraciones iniciales", "hecho", "", 20, "", "db"],
+      ["T-012", "Alta y listado de gastos", "hecho", "", 16, "", "api"],
+    ]),
+    mk("ejemplo/bot-telegram", "Bot de Telegram", [
+      ["T-007", "Comando /resumen semanal", "en_curso", "media", 23, "Se quedó a medias: falta agrupar por día.", "comandos"],
+      ["T-008", "Reintentos cuando falla el webhook", "pendiente", "alta", 6, "", "infra"],
+      ["T-006", "Despliegue automático con GitHub Actions", "revision", "media", 18, "Revisar que los secretos no salgan en los logs.", "infra"],
+      ["T-005", "Comando /ayuda", "hecho", "", 30, "", "comandos"],
+    ]),
+    mk("ejemplo/web-portfolio", "Web personal", [
+      ["T-003", "Página de proyectos con filtros", "en_curso", "media", 1, "", "frontend"],
+      ["T-004", "Modo oscuro", "pendiente", "baja", 4, "", "frontend"],
+      ["T-002", "Maquetación de la portada", "hecho", "", 8, "", "frontend"],
+      ["T-001", "Dominio y despliegue", "hecho", "", 15, "", "infra"],
+    ]),
+  ];
+}
+
+/* ---------- carga ---------- */
+async function refresh() {
+  if (!config.token || !config.repos.length) {
+    state.demo = true; state.projects = sampleProjects(); state.problems = []; state.loadedAt = null;
+    renderAll(); return;
+  }
+  state.demo = false; state.loading = true; renderTop();
+  const results = await pool(config.repos, 6, async (repo) => {
+    try { return { ok: true, project: parseBoard(await fetchBoardText(repo, config.token), repo) }; }
+    catch (e) { return { ok: false, repo, msg: e.message, fatal: !!e.fatal }; }
+  });
+  state.projects = results.filter((r) => r.ok).map((r) => r.project);
+  const failed = results.filter((r) => !r.ok);
+  state.problems = failed.some((r) => r.fatal)
+    ? [{ repo: "", msg: failed.find((r) => r.fatal).msg }]
+    : failed.map((r) => ({ repo: r.repo, msg: r.msg }));
+  for (const p of state.projects) if (p.unknown) state.problems.push({ repo: p.repo, msg: `${p.unknown} tarea(s) con un estado que no reconozco; las muestro como pendientes.` });
+  if (state.selected && !state.projects.some((p) => p.repo === state.selected)) state.selected = null;
+  state.loading = false; state.loadedAt = new Date();
+  renderAll();
+}
+
+/* ---------- pintado ---------- */
+function colorOf(repo) {
+  const i = state.projects.findIndex((p) => p.repo === repo);
+  return `hsl(${HUES[(i < 0 ? 0 : i) % HUES.length]} 62% 52%)`;
+}
+function counts(tasks) {
+  const c = { pendiente: 0, en_curso: 0, revision: 0, hecho: 0 };
+  for (const t of tasks) c[t.status]++;
+  return c;
+}
+function visibleTasks() {
+  const q = fold(state.query);
+  return state.projects
+    .filter((p) => !state.selected || p.repo === state.selected)
+    .flatMap((p) => p.tasks.map((t) => ({ ...t, projectName: p.name })))
+    .filter((t) => !q || fold(`${t.title} ${t.notes} ${t.id} ${t.area} ${t.projectName}`).includes(q));
+}
+function sortTasks(list, status) {
+  const time = (t) => (t.updated ? t.updated.getTime() : 0);
+  const prio = (t) => (t.priority in PRIO ? PRIO[t.priority] : 3);
+  return list.slice().sort((a, b) => (status === "pendiente" ? prio(a) - prio(b) : 0) || time(b) - time(a));
+}
+
+function renderTop() {
+  $("btn-refresh").disabled = state.loading;
+  $("btn-refresh").textContent = state.loading ? "Cargando…" : "Actualizar";
+  if (state.loading) { $("meta").textContent = `Leyendo ${config.repos.length} repos…`; return; }
+  const n = state.projects.length;
+  const when = state.loadedAt ? ` · leído a las ${state.loadedAt.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}` : "";
+  $("meta").textContent = `${n} ${n === 1 ? "proyecto" : "proyectos"}${when}`;
+}
+function renderBanner() {
+  const box = $("banner"); box.replaceChildren();
+  if (!state.demo) return;
+  box.append(h("div", { class: "banner" },
+    h("span", null, h("strong", null, "Datos de ejemplo. "), "Conecta GitHub para ver tus proyectos reales."),
+    h("button", { class: "btn", type: "button", onclick: openConfig }, "Conectar GitHub")));
+}
+function renderProjects() {
+  const box = $("projects"); box.replaceChildren();
+  const all = counts(state.projects.flatMap((p) => p.tasks));
+  const item = (key, name, c, sub, color) => {
+    const total = c.pendiente + c.en_curso + c.revision + c.hecho;
+    return h("button", { class: "proj", type: "button", "aria-pressed": String(state.selected === key),
+        onclick: () => { state.selected = key; state.showAllDone = false; renderProjects(); renderBoard(); } },
+      h("span", { class: "name" }, color && h("span", { class: "dot", style: `--pc:${color}` }), name),
+      h("span", { class: "bar", title: STATUSES.map((s) => `${s.label}: ${c[s.key]}`).join(" · ") },
+        total ? STATUSES.map((s) => c[s.key] ? h("span", { style: `flex:${c[s.key]};background:var(--s-${s.key})` }) : null) : null),
+      h("span", { class: "sub" }, sub));
+  };
+  box.append(item(null, "Todos", all, `${all.en_curso} en curso · ${all.revision} en revisión`, null));
+  for (const p of state.projects) {
+    const c = counts(p.tasks);
+    box.append(item(p.repo, p.name, c, `${c.en_curso} en curso · ${c.pendiente} pend.${p.updated ? " · " + ago(p.updated) : ""}`, colorOf(p.repo)));
+  }
+}
+function card(t) {
+  const d = daysSince(t.updated);
+  const stale = (t.status === "en_curso" || t.status === "revision") && d != null && d > STALE_DAYS;
+  return h("article", { class: "card" },
+    h("div", { class: "head" },
+      h("span", { class: "dot", style: `--pc:${colorOf(t.repo)}` }),
+      h("a", { href: `https://github.com/${t.repo}`, target: "_blank", rel: "noopener", title: t.repo }, t.projectName),
+      t.id && h("span", { class: "id" }, t.id)),
+    h("div", { class: "title" }, t.title),
+    h("div", { class: "foot" },
+      t.priority === "alta" || t.priority === "high" ? h("span", { class: "pill alta" }, "prioridad alta") : null,
+      stale ? h("span", { class: "pill stale" }, `parado ${d} días`) : null,
+      t.area && h("span", { class: "pill" }, t.area),
+      t.updated && !stale ? h("span", null, ago(t.updated)) : null),
+    t.notes && h("details", null, h("summary", null, "Notas"), h("p", null, t.notes)));
+}
+function renderBoard() {
+  const tasks = visibleTasks();
+  const board = $("board"); board.replaceChildren();
+  for (const s of STATUSES) {
+    const list = sortTasks(tasks.filter((t) => t.status === s.key), s.key);
+    const limit = s.key === "hecho" && !state.showAllDone ? DONE_VISIBLE : Infinity;
+    board.append(h("section", { class: "col", style: `--sc:var(--s-${s.key})`, "aria-label": s.label },
+      h("header", null, h("h2", null, s.label), h("span", { class: "n" }, list.length), h("span", { class: "hint" }, s.hint)),
+      list.length ? list.slice(0, limit).map(card) : h("div", { class: "empty" }, state.query ? "Nada coincide con la búsqueda." : "Nada aquí."),
+      list.length > limit ? h("button", { class: "btn more", type: "button", onclick: () => { state.showAllDone = true; renderBoard(); } }, `Ver ${list.length - limit} más`) : null));
+  }
+  const total = state.projects.filter((p) => !state.selected || p.repo === state.selected).reduce((n, p) => n + p.tasks.length, 0);
+  $("count").textContent = state.query ? `${tasks.length} de ${total} tareas` : `${total} tareas`;
+}
+function renderProblems() {
+  const box = $("problems"); box.replaceChildren();
+  if (!state.problems.length) return;
+  box.append(h("div", { class: "problems" },
+    h("h3", null, "Repos que no he podido leer bien"),
+    h("ul", null, state.problems.map((p) => h("li", null, p.repo && h("code", null, p.repo), p.repo ? " — " : "", p.msg)))));
+}
+function renderAll() { renderTop(); renderBanner(); renderProjects(); renderBoard(); renderProblems(); }
+
+/* ---------- configuración ---------- */
+function setStatus(msg, isErr) { const s = $("cfg-status"); s.textContent = msg || ""; s.className = "status" + (isErr ? " err" : ""); }
+function openConfig() {
+  $("cfg-token").value = config.token;
+  $("cfg-repos").value = config.repos.join("\n");
+  setStatus("");
+  const dlg = $("dlg");
+  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+}
+function closeConfig() { const dlg = $("dlg"); if (dlg.open && dlg.close) dlg.close(); else dlg.removeAttribute("open"); }
+
+$("btn-config").addEventListener("click", openConfig);
+$("btn-refresh").addEventListener("click", refresh);
+$("cfg-cancel").addEventListener("click", closeConfig);
+$("search").addEventListener("input", (e) => { state.query = e.target.value; renderBoard(); });
+$("cfg-clear").addEventListener("click", () => {
+  config = { token: "", repos: [] };
+  try { localStorage.removeItem(LS_KEY); } catch (_) {}
+  closeConfig(); refresh();
+});
+$("cfg-discover").addEventListener("click", async () => {
+  const token = $("cfg-token").value.trim();
+  if (!token) { setStatus("Pega primero el token.", true); return; }
+  const btn = $("cfg-discover"); btn.disabled = true;
+  try {
+    setStatus("Listando tus repos…");
+    const repos = await listMyRepos(token);
+    let done = 0;
+    const hits = await pool(repos, 6, async (repo) => {
+      let found = false;
+      try { await fetchBoardText(repo, token); found = true; } catch (e) { if (!e.missing) throw e; }
+      setStatus(`Revisando ${++done} de ${repos.length} repos…`);
+      return found ? repo : null;
+    });
+    const found = hits.filter(Boolean);
+    const merged = [...new Set([...parseRepoList($("cfg-repos").value).ok, ...found])];
+    $("cfg-repos").value = merged.join("\n");
+    setStatus(found.length ? `${found.length} repos con ${BOARD_PATH}. Pulsa Guardar.` : `Ningún repo tiene ${BOARD_PATH} todavía.`, !found.length);
+  } catch (e) { setStatus(e.message, true); }
+  btn.disabled = false;
+});
+$("cfg-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const token = $("cfg-token").value.trim();
+  const { ok, bad } = parseRepoList($("cfg-repos").value);
+  if (bad.length) { setStatus(`No entiendo «${bad[0]}». Usa el formato usuario/repo.`, true); return; }
+  if (!token) { setStatus("Falta el token.", true); return; }
+  if (!ok.length) { setStatus("Añade al menos un repo o pulsa «Buscar en todos mis repos».", true); return; }
+  config = { token, repos: ok };
+  if (!saveConfig()) { setStatus("Este navegador no deja guardar datos; la configuración durará hasta que cierres la pestaña.", true); }
+  closeConfig(); refresh();
+});
+
+loadConfig();
+refresh();
+</script>
+</body>
+</html>
