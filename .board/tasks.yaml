@@ -60,3 +60,8 @@ tasks:
         status: hecho
       - title: Probarlo desde el móvil
         status: pendiente
+  - id: T-005
+    title: "Test"
+    description: "Es un test"
+    status: pendiente
+    updated: 2026-12-05
