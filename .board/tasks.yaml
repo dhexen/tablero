@@ -43,3 +43,19 @@ tasks:
     status: revision
     area: frontend
     updated: 2026-12-05
+  - id: T-004
+    title: Crear tareas nuevas desde el tablero (también desde el móvil)
+    description: "Botón «Nueva tarea» en el tablero: eliges proyecto, escribes título, qué se pide, por qué y prioridad, y se añade como pendiente al .board/tasks.yaml de ese repo con un commit vía la API de GitHub."
+    why: "Apuntar ideas en cuanto se te ocurren, normalmente desde el móvil, sin abrir el repo ni un editor. Es además la base para poder mover tarjetas desde el tablero."
+    status: en_curso
+    area: frontend
+    updated: 2026-12-05
+    subtasks:
+      - title: Formulario de nueva tarea con selector de proyecto
+        status: pendiente
+      - title: Escribir en tasks.yaml añadiendo texto sin reescribir el fichero
+        status: pendiente
+      - title: Reintentar si el fichero cambió a la vez (conflicto de sha)
+        status: pendiente
+      - title: Que se use bien en el móvil
+        status: pendiente
