@@ -14,11 +14,15 @@ updated: 2026-12-05
 tasks:
   - id: T-001
     title: Tablero kanban que lee los tasks.yaml de cada repo
+    description: "Una página que reúne en cuatro columnas (pendiente, en curso, en revisión, hecho) las tareas de todos los proyectos, leyendo el .board/tasks.yaml de cada repo con la API de GitHub."
+    why: "Ver de un vistazo en qué estado está cada proyecto, como un Jira personal, sin depender de un servicio externo."
     status: hecho
     area: frontend
     updated: 2026-12-05
   - id: T-002
     title: Mostrar subtareas y decisiones abiertas en las tarjetas
+    description: "Cada tarjeta enseña el progreso de sus subtareas (p. ej. 2/5) y una lista desplegable; las subtareas «Decidir: …» se marcan como decisión abierta."
+    why: "Algunas tareas tienen varios pasos o decisiones que tomar, y con solo el título no se veía qué faltaba."
     status: revision
     area: frontend
     notes: "Campo opcional `subtasks` en cada tarea (title, status o done, notes). Las que empiezan por «Decidir» salen marcadas. Probar con los repos reales."
@@ -31,4 +35,11 @@ tasks:
       - title: Aviso de decisiones abiertas
         status: hecho
       - title: Revisarlo con los tableros reales
-        status: pendiente
+        status: hecho
+  - id: T-003
+    title: Ficha de la tarea al pulsar la tarjeta
+    description: "Al pulsar una tarjeta se abre una ficha con qué se pidió (description), por qué (why), las subtareas con sus notas, las notas y el estado. Se cierra con Esc, con la X o pulsando fuera."
+    why: "Desde la tarjeta no se veía el contexto de la tarea; hace falta saber qué se pidió y por qué sin abrir el repo."
+    status: revision
+    area: frontend
+    updated: 2026-12-05

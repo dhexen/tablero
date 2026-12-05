@@ -111,6 +111,24 @@ a{color:var(--accent)}
 .subs .sub-hecho .mk{color:var(--s-hecho)}
 .subs .sub-en_curso .mk,.subs .sub-revision .mk{color:var(--s-en_curso)}
 .subs .decision:not(.sub-hecho) > span:last-child{font-weight:500}
+.card.clickable{cursor:pointer}
+.card.clickable:hover{border-color:var(--accent)}
+.card button.title{all:unset;font-weight:500;overflow-wrap:anywhere;cursor:pointer;border-radius:4px}
+.card button.title:hover{text-decoration:underline}
+.card button.title:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.task-dlg{width:min(680px,calc(100vw - 32px));max-height:calc(100vh - 48px)}
+.task{display:flex;flex-direction:column;gap:12px;padding:18px 20px 22px}
+.task .head{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted)}
+.task .head a{color:inherit;font-weight:500}
+.task .head .id{font-family:var(--mono)}
+.task .close{margin-left:auto;padding:2px 9px}
+.task h2{margin:0;font-size:19px;font-weight:600;overflow-wrap:anywhere}
+.task .meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;color:var(--muted)}
+.task .pill.status{border-color:var(--sc);color:var(--sc);font-weight:500}
+.task section h3{margin:0 0 4px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.task section p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+.task .missing{color:var(--muted);font-style:italic}
+.task .subsum{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}
 .more{align-self:flex-start}
 
 .problems{border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:var(--surface);font-size:13px}
@@ -148,7 +166,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   <div class="projects" id="projects" aria-label="Proyectos"></div>
 
   <div class="tools">
-    <input type="search" id="search" placeholder="Buscar en títulos, notas o IDs" aria-label="Buscar tareas">
+    <input type="search" id="search" placeholder="Buscar en títulos, descripciones, notas o IDs" aria-label="Buscar tareas">
     <span class="count" id="count"></span>
   </div>
 
@@ -178,6 +196,10 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
       <button class="btn primary" type="submit">Guardar</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="task-dlg" class="task-dlg" aria-labelledby="task-dlg-title">
+  <div id="task-body"></div>
 </dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
@@ -332,6 +354,8 @@ function parseBoard(text, repo) {
       notes: t.notes != null ? String(t.notes) : "",
       updated: toDate(t.updated),
       subtasks: parseSubtasks(t.subtasks),
+      description: t.description != null ? String(t.description).trim() : "",
+      why: t.why != null ? String(t.why).trim() : "",
     };
   });
   const latest = tasks.reduce((m, t) => (t.updated && (!m || t.updated > m) ? t.updated : m), null);
@@ -347,7 +371,7 @@ function sampleProjects() {
   const d = (n) => { const x = new Date(); x.setDate(x.getDate() - n); return x; };
   const mk = (repo, name, rows) => ({
     repo, name, description: "", unknown: 0, updated: d(Math.min(...rows.map((r) => r[4]))),
-    tasks: rows.map(([id, title, status, priority, days, notes, area, subs]) => ({ repo, id, title, status, priority, updated: d(days), notes: notes || "", area: area || "", subtasks: parseSubtasks(subs) })),
+    tasks: rows.map(([id, title, status, priority, days, notes, area, subs, extra]) => ({ repo, id, title, status, priority, updated: d(days), notes: notes || "", area: area || "", subtasks: parseSubtasks(subs), description: "", why: "", ...(extra || {}) })),
   });
   return [
     mk("ejemplo/api-gastos", "API de gastos", [
@@ -355,7 +379,7 @@ function sampleProjects() {
         { title: "Consulta y serialización a CSV", status: "hecho" },
         { title: "Paginar por encima de 10.000 filas", status: "en_curso" },
         { title: "Decidir: descarga directa o enlace por correo", status: "pendiente", notes: "Directa es más simple; por correo aguanta exportaciones grandes." },
-      ]],
+      ], { description: "Un botón en el listado de gastos que descarga en CSV todos los gastos del filtro actual.", why: "Contabilidad pide los gastos del trimestre en una hoja de cálculo y hoy se copian a mano." }],
       ["T-013", "Migrar autenticación a tokens con caducidad", "revision", "alta", 5, "Probar el flujo de renovación antes de fusionar.", "auth"],
       ["T-015", "Tests de integración del módulo de categorías", "pendiente", "media", 9, "", "tests"],
       ["T-016", "Documentar variables de entorno en el README", "pendiente", "baja", 12, "", "docs"],
@@ -414,7 +438,7 @@ function visibleTasks() {
   return state.projects
     .filter((p) => !state.selected || p.repo === state.selected)
     .flatMap((p) => p.tasks.map((t) => ({ ...t, projectName: p.name })))
-    .filter((t) => !q || fold(`${t.title} ${t.notes} ${t.id} ${t.area} ${t.projectName} ${(t.subtasks || []).map((s) => `${s.title} ${s.notes}`).join(" ")}`).includes(q));
+    .filter((t) => !q || fold(`${t.title} ${t.notes} ${t.description || ""} ${t.why || ""} ${t.id} ${t.area} ${t.projectName} ${(t.subtasks || []).map((s) => `${s.title} ${s.notes}`).join(" ")}`).includes(q));
 }
 function sortTasks(list, status) {
   const time = (t) => (t.updated ? t.updated.getTime() : 0);
@@ -458,12 +482,15 @@ function renderProjects() {
 function card(t) {
   const d = daysSince(t.updated);
   const stale = (t.status === "en_curso" || t.status === "revision") && d != null && d > STALE_DAYS;
-  return h("article", { class: "card" },
+  /* Toda la tarjeta abre la ficha con el ratón; para teclado y lectores de
+     pantalla el punto de entrada es el título, que es un botón. Los clics en
+     enlaces y en los desplegables de la tarjeta no la abren. */
+  return h("article", { class: "card clickable", onclick: (e) => { if (!e.target.closest("a, details, button")) openTask(t); } },
     h("div", { class: "head" },
       h("span", { class: "dot", style: `--pc:${colorOf(t.repo)}` }),
       h("a", { href: `https://github.com/${t.repo}`, target: "_blank", rel: "noopener", title: t.repo }, t.projectName),
       t.id && h("span", { class: "id" }, t.id)),
-    h("div", { class: "title" }, t.title),
+    h("button", { class: "title", type: "button", onclick: () => openTask(t) }, t.title),
     h("div", { class: "foot" },
       t.priority === "alta" || t.priority === "high" ? h("span", { class: "pill alta" }, "prioridad alta") : null,
       stale ? h("span", { class: "pill stale" }, `parado ${d} días`) : null,
@@ -477,16 +504,55 @@ function subtaskBlock(t) {
   if (!subs.length) return null;
   const done = subs.filter((s) => s.status === "hecho").length;
   const openDecisions = subs.filter((s) => s.decision && s.status !== "hecho").length;
-  const mark = { hecho: "✓", en_curso: "◐", revision: "◐", pendiente: "○" };
   return h("details", { class: "subs" },
-    h("summary", null,
-      h("span", { class: "subbar", "aria-hidden": "true" }, h("span", { style: `width:${Math.round((done / subs.length) * 100)}%` })),
-      `Subtareas ${done}/${subs.length}`,
-      openDecisions ? h("span", { class: "pill decide" }, openDecisions === 1 ? "1 decisión abierta" : `${openDecisions} decisiones abiertas`) : null),
-    h("ul", null, subs.map((s) => h("li", { class: `sub-${s.status}${s.decision ? " decision" : ""}` },
-      h("span", { class: "mk", "aria-label": s.status }, mark[s.status] || "○"),
-      h("span", null, s.title, s.notes ? h("small", null, s.notes) : null)))));
+    h("summary", null, subtaskSummary(subs, done, openDecisions)),
+    subtaskList(subs));
 }
+function subtaskSummary(subs, done, openDecisions) {
+  return [
+    h("span", { class: "subbar", "aria-hidden": "true" }, h("span", { style: `width:${Math.round((done / subs.length) * 100)}%` })),
+    `Subtareas ${done}/${subs.length}`,
+    openDecisions ? h("span", { class: "pill decide" }, openDecisions === 1 ? "1 decisión abierta" : `${openDecisions} decisiones abiertas`) : null,
+  ];
+}
+function subtaskList(subs) {
+  const mark = { hecho: "✓", en_curso: "◐", revision: "◐", pendiente: "○" };
+  const said = { hecho: "hecha", en_curso: "en curso", revision: "en revisión", pendiente: "pendiente" };
+  return h("ul", null, subs.map((s) => h("li", { class: `sub-${s.status}${s.decision ? " decision" : ""}` },
+    h("span", { class: "mk", role: "img", "aria-label": said[s.status] || s.status }, mark[s.status] || "○"),
+    h("span", null, s.title, s.notes ? h("small", null, s.notes) : null))));
+}
+
+/* ---------- Ficha de la tarea ---------- */
+function openTask(t) {
+  const st = STATUSES.find((s) => s.key === t.status);
+  const subs = t.subtasks || [];
+  const done = subs.filter((s) => s.status === "hecho").length;
+  const openDecisions = subs.filter((s) => s.decision && s.status !== "hecho").length;
+  const section = (label, body) => h("section", null, h("h3", null, label), body);
+  const missing = (txt) => h("p", { class: "missing" }, txt);
+  $("task-body").replaceChildren(h("div", { class: "task" },
+    h("div", { class: "head" },
+      h("span", { class: "dot", style: `--pc:${colorOf(t.repo)}` }),
+      h("a", { href: `https://github.com/${t.repo}`, target: "_blank", rel: "noopener" }, t.projectName),
+      t.id && h("span", { class: "id" }, t.id),
+      h("button", { class: "btn ghost close", type: "button", "aria-label": "Cerrar", onclick: closeTask }, "✕")),
+    h("h2", { id: "task-dlg-title" }, t.title),
+    h("div", { class: "meta" },
+      st && h("span", { class: "pill status", style: `--sc:var(--s-${st.key})` }, st.label),
+      t.priority === "alta" || t.priority === "high" ? h("span", { class: "pill alta" }, "prioridad alta")
+        : t.priority ? h("span", { class: "pill" }, `prioridad ${t.priority}`) : null,
+      t.area && h("span", { class: "pill" }, t.area),
+      t.updated && h("span", null, `actualizada ${ago(t.updated)} (${t.updated.toLocaleDateString("es-ES")})`)),
+    section("Qué se pidió", t.description ? h("p", null, t.description) : missing("Sin descripción. Añade «description» a la tarea en .board/tasks.yaml.")),
+    section("Por qué", t.why ? h("p", null, t.why) : missing("No consta el motivo.")),
+    subs.length ? section("Subtareas", [h("div", { class: "subsum" }, subtaskSummary(subs, done, openDecisions)), h("div", { class: "subs" }, subtaskList(subs))]) : null,
+    t.notes ? section("Notas", h("p", null, t.notes)) : null));
+  const dlg = $("task-dlg");
+  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+  dlg.querySelector(".close").focus();
+}
+function closeTask() { const dlg = $("task-dlg"); if (dlg.open && dlg.close) dlg.close(); else dlg.removeAttribute("open"); }
 function renderBoard() {
   const tasks = visibleTasks();
   const board = $("board"); board.replaceChildren();
@@ -524,6 +590,8 @@ function closeConfig() { const dlg = $("dlg"); if (dlg.open && dlg.close) dlg.cl
 $("btn-config").addEventListener("click", openConfig);
 $("btn-refresh").addEventListener("click", refresh);
 $("cfg-cancel").addEventListener("click", closeConfig);
+// Pulsar fuera de la ficha (en el fondo oscuro) la cierra; Esc ya la cierra el navegador.
+$("task-dlg").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeTask(); });
 $("search").addEventListener("input", (e) => { state.query = e.target.value; renderBoard(); });
 $("cfg-clear").addEventListener("click", () => {
   config = { token: "", repos: [] };
