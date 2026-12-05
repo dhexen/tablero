@@ -66,15 +66,16 @@ tasks:
     why: "Poder lanzar trabajo desde el móvil sin estar delante del ordenador, y encontrarlo hecho y listo para revisar."
     status: en_curso
     area: agente
+    notes: "Hecho el tablero (mover tareas) y el agente (agente/). Probado en local con un repo falso: cola → trabajando → revisión, rama y PR, recuperación si se corta. Falta: instalarlo en el PC Linux con agente/install.sh (el SSH de esa máquina está cerrado, lo tiene que hacer el usuario) y probar con una tarea real en el repo test."
     updated: 2026-12-05
     subtasks:
       - title: Mover tareas desde el tablero (arrastrar y botones en la ficha)
-        status: pendiente
+        status: hecho
       - title: Mostrar en la tarjeta el estado del PC y el enlace al pull request
-        status: pendiente
+        status: hecho
       - title: Agente para Linux que recoge tareas en cola y lanza Claude Code
-        status: pendiente
+        status: hecho
       - title: Instalador como servicio de systemd
-        status: pendiente
+        status: hecho
       - title: Instalarlo en el PC Linux y probar con una tarea real
         status: pendiente

@@ -161,6 +161,17 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   .top .actions{margin-left:0;width:100%}
   .top .actions .btn{flex:1}
 }
+.col.drop{outline:2px dashed var(--sc);outline-offset:-2px}
+.card[draggable="true"]{cursor:grab}
+.card.dragging{opacity:.45}
+.pill.agent{border-color:var(--s-en_curso);color:var(--s-en_curso);font-weight:500}
+.pill.agent.err{border-color:var(--err-ink);color:var(--err-ink)}
+.pill.agent.run::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:5px;vertical-align:1px;animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+.card .foot a.pill{text-decoration:none;color:var(--accent);border-color:var(--accent)}
+.task .move{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.task .move .btn{font-size:13px;padding:5px 10px}
+.task .move .btn.go{border-color:var(--sc);color:var(--sc)}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:8px;padding:10px 16px;font-size:14px;box-shadow:0 4px 18px rgb(0 0 0 / .25);max-width:calc(100vw - 32px);z-index:10}
 .toast[hidden]{display:none}
 </style>
@@ -194,7 +205,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <h2>Conectar con GitHub</h2>
     <label for="cfg-token">Token de acceso
       <input id="cfg-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
-      <small>Token «fine-grained» sobre tus repos con permiso <b>Contents: Read and write</b> (con <b>Read-only</b> se ve el tablero pero no se pueden crear tareas). Se guarda solo en este navegador y solo se envía a api.github.com.</small>
+      <small>Token «fine-grained» sobre tus repos con permiso <b>Contents: Read and write</b> (con <b>Read-only</b> se ve el tablero pero no se pueden crear ni mover tareas). Se guarda solo en este navegador y solo se envía a api.github.com.</small>
     </label>
     <label for="cfg-repos">Repos con tablero
       <textarea id="cfg-repos" spellcheck="false" placeholder="usuario/repo-uno&#10;usuario/repo-dos"></textarea>
@@ -459,6 +470,87 @@ function appendTask(text, fields) {
     throw new Error("No he sabido añadir la tarea sin estropear el tasks.yaml de este repo; no he guardado nada.");
   return { text: out, id };
 }
+/* Cambia campos de una tarea ya existente, buscándola por id, también como
+   texto: solo se tocan las líneas de esos campos (las subtareas, que van más
+   sangradas, no se tocan). `null` borra el campo. */
+function unquoteYaml(v) {
+  v = v.trim();
+  if (v.startsWith('"')) { try { return JSON.parse(v.replace(/\s+#.*$/, "")); } catch (_) { return v.slice(1, -1); } }
+  if (v.startsWith("'")) return v.slice(1, v.lastIndexOf("'")).replace(/''/g, "'");
+  return v.replace(/\s+#.*$/, "");
+}
+function setTaskFields(text, id, changes) {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const before = jsyaml.load(text);
+  const lines = text.split(/\r?\n/);
+  const trailing = lines.length && lines[lines.length - 1] === "";
+  if (trailing) lines.pop();
+  const ind = (l) => l.length - l.trimStart().length;
+  const ti = lines.findIndex((l) => /^tasks:/.test(l));
+  let start = -1, I = 0;
+  for (let j = ti + 1; j < lines.length; j++) {
+    const m = /^(\s*)- id:(.*)$/.exec(lines[j]);
+    if (m && unquoteYaml(m[2]) === id) { start = j; I = m[1].length; break; }
+  }
+  if (ti < 0 || start < 0) throw new Error(`No encuentro la tarea ${id} en el tasks.yaml.`);
+  let end = lines.length;
+  for (let j = start + 1; j < lines.length; j++) if (lines[j].trim() && !/^\s*#/.test(lines[j]) && ind(lines[j]) <= I) { end = j; break; }
+  const F = I + 2;
+  const q = (v) => (/^[\w.-]+$/.test(String(v)) ? String(v) : JSON.stringify(String(v)));
+  for (const [key, val] of Object.entries(changes)) {
+    const re = new RegExp(`^ {${F}}${key}:`);
+    let at = -1;
+    for (let j = start + 1; j < end; j++) if (re.test(lines[j])) { at = j; break; }
+    if (at >= 0) {
+      let k = at + 1;
+      while (k < end && (!lines[k].trim() || ind(lines[k]) > F)) k++;
+      while (k > at + 1 && !lines[k - 1].trim()) k--;
+      const repl = val == null ? [] : [`${" ".repeat(F)}${key}: ${q(val)}`];
+      lines.splice(at, k - at, ...repl);
+      end += repl.length - (k - at);
+    } else if (val != null) {
+      let pos = end;
+      for (let j = start + 1; j < end; j++) if (new RegExp(`^ {${F}}subtasks:`).test(lines[j])) { pos = j; break; }
+      while (pos - 1 > start && !lines[pos - 1].trim()) pos--;
+      lines.splice(pos, 0, `${" ".repeat(F)}${key}: ${q(val)}`);
+      end++;
+    }
+  }
+  const hi = lines.findIndex((l) => /^updated:/.test(l));
+  if (hi >= 0 && hi < ti) lines[hi] = `updated: ${todayISO()}`;
+  const out = lines.join(eol) + (trailing ? eol : "");
+  let after; try { after = jsyaml.load(out); } catch (_) { after = null; }
+  const strip = (doc) => (doc.tasks || []).map((t) => { const c = { ...t }; if (String(c.id) === id) for (const k of Object.keys(changes)) delete c[k]; delete c.updated; return JSON.stringify(c); }).join("\n");
+  const mine = after && (after.tasks || []).find((t) => t && String(t.id) === id);
+  const okFields = mine && Object.entries(changes).every(([k, v]) => (v == null ? !(k in mine) : String(mine[k] instanceof Date ? todayISO() : mine[k]) === String(v)));
+  if (!after || !okFields || strip(after) !== strip(before))
+    throw new Error(`No he sabido cambiar ${id} sin estropear el tasks.yaml; no he guardado nada.`);
+  return out;
+}
+async function moveTask(repo, id, to) {
+  for (let attempt = 1; ; attempt++) {
+    const { sha, text } = await fetchBoardFile(repo, config.token);
+    const doc = jsyaml.load(text);
+    const t = (doc.tasks || []).find((x) => x && String(x.id) === id);
+    if (!t) throw new Error(`La tarea ${id} ya no está en ${repo}.`);
+    const from = normStatus(t.status);
+    const agent = fold(t.agent);
+    const changes = { status: to, updated: todayISO() };
+    let queued = false;
+    // Pasarla a «en curso» desde el tablero = encargársela al PC.
+    if (to === "en_curso" && from !== "en_curso") { changes.agent = "cola"; queued = true; }
+    else if (to !== "en_curso" && agent === "cola") changes.agent = null;   // sacarla de la cola
+    if (from === to && !queued) return { text, queued, unchanged: true };
+    const out = setTaskFields(text, id, changes);
+    try {
+      await putBoardFile(repo, config.token, out, sha, `Tablero: ${id} a ${to}${queued ? " (en cola para el PC)" : ""}`);
+      return { text: out, queued, wasRunning: agent === "trabajando" };
+    } catch (e) {
+      if (!e.conflict || attempt >= 3) throw e;
+    }
+  }
+}
+
 async function createTask(repo, fields) {
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
@@ -506,6 +598,9 @@ function parseBoard(text, repo) {
       subtasks: parseSubtasks(t.subtasks),
       description: t.description != null ? String(t.description).trim() : "",
       why: t.why != null ? String(t.why).trim() : "",
+      agent: fold(t.agent),
+      pr: t.pr != null ? String(t.pr) : "",
+      agentNotes: t.agent_notes != null ? String(t.agent_notes).trim() : "",
     };
   });
   const latest = tasks.reduce((m, t) => (t.updated && (!m || t.updated > m) ? t.updated : m), null);
@@ -635,19 +730,30 @@ function card(t) {
   /* Toda la tarjeta abre la ficha con el ratón; para teclado y lectores de
      pantalla el punto de entrada es el título, que es un botón. Los clics en
      enlaces y en los desplegables de la tarjeta no la abren. */
-  return h("article", { class: "card clickable", onclick: (e) => { if (!e.target.closest("a, details, button")) openTask(t); } },
+  const canMove = !state.demo && !!t.id;
+  return h("article", { class: "card clickable", draggable: canMove ? "true" : null,
+      ondragstart: canMove ? (e) => { drag = { repo: t.repo, id: t.id, from: t.status }; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", `${t.repo} ${t.id}`); e.currentTarget.classList.add("dragging"); } : null,
+      ondragend: canMove ? (e) => { drag = null; e.currentTarget.classList.remove("dragging"); document.querySelectorAll(".col.drop").forEach((c) => c.classList.remove("drop")); } : null,
+      onclick: (e) => { if (!e.target.closest("a, details, button")) openTask(t); } },
     h("div", { class: "head" },
       h("span", { class: "dot", style: `--pc:${colorOf(t.repo)}` }),
       h("a", { href: `https://github.com/${t.repo}`, target: "_blank", rel: "noopener", title: t.repo }, t.projectName),
       t.id && h("span", { class: "id" }, t.id)),
     h("button", { class: "title", type: "button", onclick: () => openTask(t) }, t.title),
     h("div", { class: "foot" },
+      agentPill(t),
+      t.pr ? h("a", { class: "pill", href: t.pr, target: "_blank", rel: "noopener" }, "pull request") : null,
       t.priority === "alta" || t.priority === "high" ? h("span", { class: "pill alta" }, "prioridad alta") : null,
       stale ? h("span", { class: "pill stale" }, `parado ${d} días`) : null,
       t.area && h("span", { class: "pill" }, t.area),
       t.updated && !stale ? h("span", null, ago(t.updated)) : null),
     subtaskBlock(t),
     t.notes && h("details", null, h("summary", null, "Notas"), h("p", null, t.notes)));
+}
+const AGENT_LABEL = { cola: ["en cola para el PC", ""], trabajando: ["el PC está trabajando", "run"], error: ["el PC falló", "err"] };
+function agentPill(t) {
+  const a = AGENT_LABEL[t.agent];
+  return a ? h("span", { class: `pill agent ${a[1]}` }, a[0]) : null;
 }
 function subtaskBlock(t) {
   const subs = t.subtasks || [];
@@ -697,7 +803,12 @@ function openTask(t) {
     section("Qué se pidió", t.description ? h("p", null, t.description) : missing("Sin descripción. Añade «description» a la tarea en .board/tasks.yaml.")),
     section("Por qué", t.why ? h("p", null, t.why) : missing("No consta el motivo.")),
     subs.length ? section("Subtareas", [h("div", { class: "subsum" }, subtaskSummary(subs, done, openDecisions)), h("div", { class: "subs" }, subtaskList(subs))]) : null,
-    t.notes ? section("Notas", h("p", null, t.notes)) : null));
+    t.notes ? section("Notas", h("p", null, t.notes)) : null,
+    t.agentNotes || t.pr ? section("Informe del PC", [t.agentNotes ? h("p", null, t.agentNotes) : null,
+      t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null]) : null,
+    !state.demo && t.id ? section("Mover a", h("div", { class: "move" }, STATUSES.filter((s) => s.key !== t.status).map((s) =>
+      h("button", { class: "btn go", type: "button", style: `--sc:var(--s-${s.key})`, onclick: () => { closeTask(); doMove(t.repo, t.id, s.key); } },
+        s.key === "en_curso" ? "En curso · lanzar en el PC" : s.label)))) : null));
   const dlg = $("task-dlg");
   if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
   dlg.querySelector(".close").focus();
@@ -709,7 +820,10 @@ function renderBoard() {
   for (const s of STATUSES) {
     const list = sortTasks(tasks.filter((t) => t.status === s.key), s.key);
     const limit = s.key === "hecho" && !state.showAllDone ? DONE_VISIBLE : Infinity;
-    board.append(h("section", { class: "col", style: `--sc:var(--s-${s.key})`, "aria-label": s.label },
+    board.append(h("section", { class: "col", style: `--sc:var(--s-${s.key})`, "aria-label": s.label,
+        ondragover: (e) => { if (drag && drag.from !== s.key) { e.preventDefault(); e.currentTarget.classList.add("drop"); } },
+        ondragleave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.classList.remove("drop"); },
+        ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove("drop"); if (drag && drag.from !== s.key) doMove(drag.repo, drag.id, s.key); drag = null; } },
       h("header", null, h("h2", null, s.label), h("span", { class: "n" }, list.length), h("span", { class: "hint" }, s.hint)),
       list.length ? list.slice(0, limit).map(card) : h("div", { class: "empty" }, state.query ? "Nada coincide con la búsqueda." : "Nada aquí."),
       list.length > limit ? h("button", { class: "btn more", type: "button", onclick: () => { state.showAllDone = true; renderBoard(); } }, `Ver ${list.length - limit} más`) : null));
@@ -780,6 +894,28 @@ $("cfg-form").addEventListener("submit", (e) => {
   if (!saveConfig()) { setStatus("Este navegador no deja guardar datos; la configuración durará hasta que cierres la pestaña.", true); }
   closeConfig(); refresh();
 });
+
+/* ---------- mover tareas ---------- */
+let drag = null;
+async function doMove(repo, id, to) {
+  const label = STATUSES.find((s) => s.key === to).label;
+  toast(`Moviendo ${id} a ${label}…`);
+  try {
+    const r = await moveTask(repo, id, to);
+    const i = state.projects.findIndex((p) => p.repo === repo);
+    if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
+    renderAll();
+    toast(r.unchanged ? `${id} ya estaba en ${label}.`
+      : r.queued ? `${id} en cola: el PC la recogerá en un minuto o dos.`
+      : r.wasRunning ? `${id} movida a ${label}. Ojo: el PC ya estaba trabajando en ella y la pasará a revisión al acabar.`
+      : `${id} movida a ${label}.`);
+  } catch (e) { toast(e.message); }
+}
+// Mientras el PC tenga algo en cola o en marcha, releo cada minuto para ver cómo va.
+setInterval(() => {
+  if (document.hidden || state.loading || state.demo) return;
+  if (state.projects.some((p) => p.tasks.some((t) => t.agent === "cola" || t.agent === "trabajando"))) refresh();
+}, 60000);
 
 /* ---------- nueva tarea ---------- */
 const LAST_REPO_KEY = "tablero.lastRepo";

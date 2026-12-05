@@ -14,3 +14,10 @@ El estado del proyecto vive en `.board/tasks.yaml`. Es la única fuente de verda
 - Estados válidos: `pendiente`, `en_curso`, `revision`, `hecho`. Títulos cortos, una línea.
 - Si una tarea tiene varios pasos o decisiones por tomar, desglósala en `subtasks` (cada una con `title`, `status` y, si hace falta, `notes`). Las decisiones abiertas se titulan «Decidir: …» y en `notes` van las opciones; al decidir, pasa la subtarea a `hecho` y anota lo elegido.
 - Haz commit de `.board/tasks.yaml` junto con el código al que se refiere, y haz push: el tablero lee la rama por defecto en GitHub, no tu disco.
+
+## Agente del PC Linux
+
+- Al pasar una tarea a «En curso» desde el tablero se escribe `agent: cola`. El servicio de `agente/` (en el PC Linux 192.168.1.138) la recoge, trabaja en una rama `agente/<id>-…`, abre un pull request y la deja en `revision`.
+- Campos que usa: `agent` (`cola`, `trabajando`, `hecho`, `error`), `pr` (enlace al pull request) y `agent_notes` (informe de Claude). No los borres a mano mientras `agent` sea `cola` o `trabajando`.
+- El agente edita `tasks.yaml` como texto, igual que el tablero: mantén cada tarea empezando por `- id:` y los campos con la sangría habitual.
+- El agente se actualiza solo con `git pull` de este repo: un push a `agente/` llega al PC en unos 10 minutos.

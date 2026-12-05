@@ -1,0 +1,25 @@
+{
+  "repos": [
+    "dhexen/ani-web-arr",
+    "dhexen/dokugaku-web",
+    "dhexen/grimorio-del-master",
+    "dhexen/hellotalk",
+    "dhexen/kanji-srs",
+    "dhexen/tablero",
+    "dhexen/test",
+    "dhexen/tokiotokioto-web",
+    "dhexen/washitsu"
+  ],
+  "bases": {
+    "dhexen/grimorio-del-master": "multisistema-cthulhu"
+  },
+  "workdir": "~/tablero-agente",
+  "interval_seconds": 60,
+  "timeout_minutes": 120,
+  "open_vscode": true,
+  "claude": "claude",
+  "claude_args": ["--dangerously-skip-permissions"],
+  "code": "code",
+  "ntfy_topic": "",
+  "self_update": true
+}

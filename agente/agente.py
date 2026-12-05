@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""Agente del tablero: trabaja solo en las tareas que se pasan a «en curso» desde el tablero.
+
+Cada minuto mira el .board/tasks.yaml de cada repo (rama por defecto en GitHub). Cuando
+encuentra una tarea con `agent: cola`:
+
+  1. la marca `agent: trabajando` (commit y push, para que el tablero lo enseñe);
+  2. crea una rama `agente/<id>-<título>` y abre VS Code en el repo;
+  3. lanza Claude Code sin supervisión con la tarea como petición;
+  4. sube la rama y abre un pull request;
+  5. pasa la tarea a `status: revision` con `agent: hecho` (o `error`), el enlace al pull
+     request en `pr` y el informe de Claude en `agent_notes`.
+
+Las tareas se procesan de una en una. Solo usa la biblioteca estándar de Python.
+Uso:  python3 agente.py            (bucle, lo arranca el servicio de systemd)
+      python3 agente.py --comprobar (revisa configuración, repos, claude, gh y VS Code)
+      python3 agente.py --una-vez   (una sola pasada, para pruebas)
+"""
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG_PATH = os.path.expanduser(os.environ.get("TABLERO_AGENTE_CONFIG", "~/.config/tablero-agente/config.json"))
+BOARD = ".board/tasks.yaml"
+DEFAULTS = {
+    "repos": [],                 # ["usuario/repo", …]
+    "bases": {},                 # {"usuario/repo": "rama"}: de qué rama sale el trabajo si no es la por defecto
+    "workdir": "~/tablero-agente",
+    "interval_seconds": 60,
+    "timeout_minutes": 120,
+    "open_vscode": True,
+    "claude": "claude",
+    "claude_args": ["--dangerously-skip-permissions"],
+    "code": "code",
+    "ntfy_topic": "",            # opcional: aviso al móvil vía https://ntfy.sh/<tema>
+    "self_update": True,         # hace git pull del repo tablero y se reinicia si hay versión nueva
+    "clone_url": "https://github.com/{repo}.git",
+}
+
+
+def log(msg):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
+
+
+def today():
+    return datetime.date.today().isoformat()
+
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            cfg.update(json.load(f))
+    except FileNotFoundError:
+        sys.exit(f"No existe {CONFIG_PATH}. Ejecuta install.sh o copia config.ejemplo.json ahí.")
+    cfg["workdir"] = os.path.expanduser(cfg["workdir"])
+    return cfg
+
+
+def run(args, cwd=None, check=True, timeout=600, input=None):
+    p = subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=timeout, input=input)
+    if check and p.returncode != 0:
+        out = (p.stderr or p.stdout or "").strip()[-800:]
+        raise RuntimeError(f"«{' '.join(args[:3])}» falló ({p.returncode}): {out}")
+    return p
+
+
+def git(cwd, *args, check=True, timeout=600):
+    return run(["git", *args], cwd=cwd, check=check, timeout=timeout)
+
+
+# ---------------------------------------------------------------------------
+# tasks.yaml como texto: se tocan solo las líneas de los campos que cambian,
+# igual que hace el tablero, para no perder comentarios ni formato.
+# ---------------------------------------------------------------------------
+def unquote(v):
+    v = v.strip()
+    if v.startswith('"'):
+        try:
+            return json.loads(re.sub(r"\s+#.*$", "", v))
+        except ValueError:
+            return v[1:-1]
+    if v.startswith("'"):
+        return v[1:v.rfind("'")].replace("''", "'")
+    return re.sub(r"\s+#.*$", "", v)
+
+
+def indent(line):
+    return len(line) - len(line.lstrip())
+
+
+def task_blocks(lines):
+    ti = next((i for i, l in enumerate(lines) if re.match(r"^tasks:", l)), -1)
+    if ti < 0:
+        return []
+    starts, item_indent = [], None
+    for j in range(ti + 1, len(lines)):
+        if re.match(r"^[^\s#-]", lines[j]):
+            break
+        m = re.match(r"^(\s*)- id:(.*)$", lines[j])
+        if m and (item_indent is None or len(m.group(1)) == item_indent):
+            item_indent = len(m.group(1))
+            starts.append((j, unquote(m.group(2))))
+    blocks = []
+    for j, tid in starts:
+        end = len(lines)
+        for k in range(j + 1, len(lines)):
+            if lines[k].strip() and not lines[k].lstrip().startswith("#") and indent(lines[k]) <= item_indent:
+                end = k
+                break
+        while end - 1 > j and not lines[end - 1].strip():
+            end -= 1
+        blocks.append({"id": tid, "start": j, "end": end, "F": item_indent + 2})
+    return blocks
+
+
+def get_field(lines, blk, key):
+    pat = re.compile(r"^ {%d}%s:(.*)$" % (blk["F"], re.escape(key)))
+    for j in range(blk["start"] + 1, blk["end"]):
+        m = pat.match(lines[j])
+        if m:
+            return unquote(m.group(1))
+    return None
+
+
+def yaml_value(v):
+    v = str(v)
+    return v if re.fullmatch(r"[\w./:-]+", v) and not v.startswith(("http", "-")) else json.dumps(v, ensure_ascii=False)
+
+
+def set_fields(text, tid, changes):
+    eol = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(eol) if eol == "\r\n" else text.split("\n")
+    trailing = bool(lines) and lines[-1] == ""
+    if trailing:
+        lines.pop()
+    blk = next((b for b in task_blocks(lines) if b["id"] == tid), None)
+    if not blk:
+        raise RuntimeError(f"No encuentro la tarea {tid} en {BOARD}.")
+    F, start, end = blk["F"], blk["start"], blk["end"]
+    for key, val in changes.items():
+        pat = re.compile(r"^ {%d}%s:" % (F, re.escape(key)))
+        at = next((j for j in range(start + 1, end) if pat.match(lines[j])), -1)
+        new = [] if val is None else [" " * F + f"{key}: {yaml_value(val)}"]
+        if at >= 0:
+            k = at + 1
+            while k < end and (not lines[k].strip() or indent(lines[k]) > F):
+                k += 1
+            while k > at + 1 and not lines[k - 1].strip():
+                k -= 1
+            lines[at:k] = new
+            end += len(new) - (k - at)
+        elif new:
+            sub = re.compile(r"^ {%d}subtasks:" % F)
+            pos = next((j for j in range(start + 1, end) if sub.match(lines[j])), end)
+            lines[pos:pos] = new
+            end += 1
+    ti = next((i for i, l in enumerate(lines) if re.match(r"^tasks:", l)), len(lines))
+    for i in range(ti):
+        if re.match(r"^updated:", lines[i]):
+            lines[i] = f"updated: {today()}"
+    out = eol.join(lines) + (eol if trailing else "")
+    # comprobación: la tarea sigue ahí con los valores nuevos (y con PyYAML, si está, que el YAML es válido)
+    check_lines = out.split(eol) if eol == "\r\n" else out.split("\n")
+    nb = next((b for b in task_blocks(check_lines) if b["id"] == tid), None)
+    if not nb or any(get_field(check_lines, nb, k) != (None if v is None else str(v)) for k, v in changes.items()):
+        raise RuntimeError(f"No he sabido actualizar {tid} en {BOARD} sin estropearlo.")
+    try:
+        import yaml  # opcional
+        if len(yaml.safe_load(out)["tasks"]) != len(yaml.safe_load(text)["tasks"]):
+            raise RuntimeError(f"Al actualizar {tid} ha cambiado el número de tareas.")
+    except ImportError:
+        pass
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Repos
+# ---------------------------------------------------------------------------
+def repo_dir(cfg, repo):
+    return os.path.join(cfg["workdir"], "repos", repo.replace("/", "__"))
+
+
+def ensure_clone(cfg, repo):
+    d = repo_dir(cfg, repo)
+    if not os.path.isdir(os.path.join(d, ".git")):
+        os.makedirs(os.path.dirname(d), exist_ok=True)
+        log(f"Clonando {repo}…")
+        run(["git", "clone", "-q", cfg["clone_url"].format(repo=repo), d], timeout=1800)
+        git(d, "remote", "set-head", "origin", "-a")
+    if not git(d, "config", "user.email", check=False).stdout.strip():
+        git(d, "config", "user.name", "Agente del tablero")
+        git(d, "config", "user.email", "agente-tablero@users.noreply.github.com")
+    return d
+
+
+def default_branch(d):
+    ref = git(d, "rev-parse", "--abbrev-ref", "origin/HEAD", check=False).stdout.strip()
+    if not ref or ref == "origin/HEAD":
+        git(d, "remote", "set-head", "origin", "-a")
+        ref = git(d, "rev-parse", "--abbrev-ref", "origin/HEAD").stdout.strip()
+    return ref.split("/", 1)[1]
+
+
+def read_board(d, branch):
+    p = git(d, "show", f"origin/{branch}:{BOARD}", check=False)
+    return p.stdout if p.returncode == 0 else None
+
+
+def commit_board(d, branch, tid, changes, message):
+    """Aplica cambios a una tarea en la rama por defecto y hace push, reintentando si alguien empujó a la vez."""
+    for attempt in range(5):
+        git(d, "fetch", "-q", "origin")
+        git(d, "checkout", "-q", "-f", "-B", branch, f"origin/{branch}")
+        path = os.path.join(d, BOARD)
+        with open(path, encoding="utf-8", newline="") as f:
+            text = f.read()
+        out = set_fields(text, tid, changes)
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(out)
+        git(d, "add", BOARD)
+        git(d, "commit", "-q", "-m", message)
+        if git(d, "push", "-q", "origin", branch, check=False).returncode == 0:
+            return
+        log(f"El push del tablero se rechazó (¿cambio a la vez?); reintento {attempt + 1}…")
+        time.sleep(3)
+    raise RuntimeError("No he podido subir el cambio del tablero tras varios intentos.")
+
+
+def slug(s):
+    s = s.lower()
+    for a, b in zip("áéíóúüñ", "aeiouun"):
+        s = s.replace(a, b)
+    return re.sub(r"[^a-z0-9]+", "-", s).strip("-")[:40].strip("-") or "tarea"
+
+
+# ---------------------------------------------------------------------------
+# Una tarea
+# ---------------------------------------------------------------------------
+PROMPT = """Estás trabajando SIN SUPERVISIÓN en el repo {repo}, en la rama {branch} (sale de {base}).
+Nadie va a contestar preguntas: toma decisiones razonables y anótalas en el informe final.
+
+Tarea {tid} del tablero, tal como está en .board/tasks.yaml:
+
+```yaml
+{block}
+```
+
+Reglas de esta sesión (mandan sobre lo que diga la sección «Tablero de tareas» del CLAUDE.md):
+- No edites .board/tasks.yaml ni cambies de rama: el estado de la tarea lo actualiza el agente.
+- No hagas push ni abras pull requests: lo hace el agente cuando acabes.
+- Haz commits en esta rama a medida que avances, con mensajes claros en español.
+- Si el proyecto tiene tests o build, ejecútalos antes de acabar y arregla lo que rompas.
+- Si no puedes terminar, deja hecho y con commit lo que puedas, y explica qué falta.
+
+Al terminar, tu ÚLTIMO mensaje es el informe para el pull request y el tablero, en español y breve:
+qué has hecho, qué has comprobado (tests, build), qué decisiones has tomado y qué debería revisar yo."""
+
+
+def open_vscode(cfg, d):
+    if not cfg.get("open_vscode"):
+        return
+    try:
+        subprocess.Popen([cfg["code"], "--new-window", d], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError as e:
+        log(f"No he podido abrir VS Code: {e}")
+
+
+def run_claude(cfg, d, prompt):
+    args = [cfg["claude"], "-p", prompt, "--output-format", "json", *cfg.get("claude_args", [])]
+    try:
+        p = run(args, cwd=d, check=False, timeout=int(cfg["timeout_minutes"]) * 60)
+    except subprocess.TimeoutExpired:
+        return False, f"Claude no terminó en {cfg['timeout_minutes']} minutos y lo he parado."
+    try:
+        out = p.stdout.strip()
+        try:
+            data = json.loads(out)
+        except ValueError:
+            data = json.loads(out.splitlines()[-1])
+        result = str(data.get("result") or "").strip()
+        ok = not data.get("is_error") and p.returncode == 0
+        cost = data.get("total_cost_usd")
+        if cost:
+            result += f"\n\n(Coste aproximado: {cost:.2f} USD)"
+        return ok, result or "Claude terminó sin dejar informe."
+    except (ValueError, IndexError, AttributeError):
+        out = (p.stderr or p.stdout or "").strip()[-1500:]
+        return False, f"Claude terminó con código {p.returncode} y una salida que no entiendo:\n{out}"
+
+
+def create_pr(cfg, repo, d, base, branch, title, body):
+    gh = shutil.which("gh")
+    if gh:
+        p = run([gh, "pr", "create", "--repo", repo, "--base", base, "--head", branch, "--title", title,
+                 "--body-file", "-"], cwd=d, check=False, input=body)
+        url = (p.stdout or "").strip().splitlines()[-1:] or [""]
+        if p.returncode == 0 and url[0].startswith("http"):
+            return url[0]
+        log(f"gh pr create falló: {(p.stderr or p.stdout).strip()[-400:]}")
+    # Sin gh: enlace para abrir el pull request con un clic.
+    return f"https://github.com/{repo}/compare/{base}...{branch}?expand=1"
+
+
+def notify(cfg, title, msg, url=None):
+    topic = cfg.get("ntfy_topic")
+    if not topic:
+        return
+    try:
+        req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=msg[:1000].encode("utf-8"), method="POST")
+        req.add_header("Title", title.encode("utf-8").decode("latin-1", "replace"))
+        if url:
+            req.add_header("Click", url)
+        urllib.request.urlopen(req, timeout=15)
+    except Exception as e:  # el aviso no debe tumbar al agente
+        log(f"No he podido avisar por ntfy: {e}")
+
+
+def process(cfg, repo, d, default, tid, block_text, title):
+    base = cfg["bases"].get(repo, default)
+    log(f"{repo} {tid}: empiezo «{title}» (rama base {base})")
+    commit_board(d, default, tid, {"agent": "trabajando", "updated": today()}, f"Agente: empiezo {tid}")
+    notify(cfg, f"{tid} empezada", f"{repo}: {title}")
+    try:
+        git(d, "fetch", "-q", "origin")
+        branch = f"agente/{tid.lower()}-{slug(title)}"
+        if git(d, "ls-remote", "--heads", "origin", branch).stdout.strip():
+            branch += time.strftime("-%Y%m%d-%H%M")
+        git(d, "checkout", "-q", "-f", "-B", branch, f"origin/{base}")
+        git(d, "clean", "-q", "-fd")
+        open_vscode(cfg, d)
+        prompt = PROMPT.format(repo=repo, branch=branch, base=base, tid=tid, block=block_text)
+        ok, report = run_claude(cfg, d, prompt)
+        log(f"{repo} {tid}: Claude terminó ({'bien' if ok else 'con error'})")
+
+        # El tablero vive en la rama por defecto: que el pull request no lo toque.
+        if git(d, "diff", "--quiet", f"origin/{base}", "--", BOARD, check=False).returncode != 0:
+            git(d, "checkout", f"origin/{base}", "--", BOARD)
+        git(d, "add", "-A")
+        if git(d, "diff", "--cached", "--quiet", check=False).returncode != 0:
+            git(d, "commit", "-q", "-m", f"Agente: cambios sin commit de {tid}")
+        ahead = int(git(d, "rev-list", "--count", f"origin/{base}..HEAD").stdout.strip() or 0)
+        pr = None
+        if ahead:
+            git(d, "push", "-q", "-u", "origin", branch)
+            pr = create_pr(cfg, repo, d, base, branch, f"{tid}: {title}", report)
+        else:
+            report += "\n\n(No hay cambios: no he abierto pull request.)"
+        stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
+        notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:4000]
+        commit_board(d, default, tid,
+                     {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": notes,
+                      "updated": today()},
+                     f"Agente: {tid} a revisión")
+        notify(cfg, f"{tid} {'lista para revisar' if ok else 'con problemas'}", f"{repo}: {title}", pr)
+    except Exception as e:
+        log(f"{repo} {tid}: error: {e}\n{traceback.format_exc()}")
+        try:
+            commit_board(d, default, tid,
+                         {"status": "revision", "agent": "error", "agent_notes": f"El agente falló: {e}"[:4000],
+                          "updated": today()},
+                         f"Agente: {tid} falló")
+        except Exception as e2:
+            log(f"Tampoco he podido marcar el error en el tablero: {e2}")
+        notify(cfg, f"{tid} falló", f"{repo}: {e}")
+    finally:
+        git(d, "checkout", "-q", "-f", default, check=False)
+
+
+def scan(cfg, wanted):
+    """Busca la primera tarea con `agent: <wanted>`. Devuelve (repo, dir, rama, id, bloque, título) o None."""
+    for repo in cfg["repos"]:
+        try:
+            d = ensure_clone(cfg, repo)
+            git(d, "fetch", "-q", "origin", timeout=120)
+            default = default_branch(d)
+            text = read_board(d, default)
+            if text is None:
+                continue
+            lines = text.replace("\r\n", "\n").split("\n")
+            for b in task_blocks(lines):
+                if (get_field(lines, b, "agent") or "").lower() == wanted:
+                    block = "\n".join(l[b["F"] - 2:] for l in lines[b["start"]:b["end"]])
+                    return repo, d, default, b["id"], block, get_field(lines, b, "title") or b["id"]
+        except Exception as e:
+            log(f"{repo}: no he podido leerlo: {e}")
+    return None
+
+
+def recover(cfg):
+    """Al arrancar: lo que quedó «trabajando» es de una ejecución que se cortó."""
+    while True:
+        hit = scan(cfg, "trabajando")
+        if not hit:
+            return
+        repo, d, default, tid, _, _ = hit
+        log(f"{repo} {tid}: quedó a medias de una ejecución anterior; la paso a revisión")
+        commit_board(d, default, tid,
+                     {"status": "revision", "agent": "error", "updated": today(),
+                      "agent_notes": "El agente se cortó a mitad (se apagó el PC o se reinició el servicio). "
+                                     "Si quieres reintentarla, vuelve a pasarla a «En curso»."},
+                     f"Agente: {tid} se cortó")
+
+
+def self_update():
+    """Si el repo tablero tiene versión nueva del agente, la baja y sale: systemd lo vuelve a arrancar."""
+    try:
+        before = git(HERE, "rev-parse", "HEAD").stdout.strip()
+        git(HERE, "pull", "-q", "--ff-only", timeout=120)
+        if git(HERE, "rev-parse", "HEAD").stdout.strip() != before:
+            log("Hay versión nueva del agente; reinicio.")
+            sys.exit(0)
+    except (RuntimeError, subprocess.TimeoutExpired) as e:
+        log(f"No he podido actualizar el agente: {e}")
+
+
+def check(cfg):
+    ok = True
+    def say(good, msg):
+        nonlocal ok
+        ok = ok and good
+        print(("  OK   " if good else "  FALLA ") + msg)
+    print(f"Configuración: {CONFIG_PATH}")
+    say(bool(cfg["repos"]), f"{len(cfg['repos'])} repos configurados")
+    for tool, name in ((cfg["claude"], "claude"), ("git", "git"), (cfg["code"], "VS Code (code)"), ("gh", "gh (opcional)")):
+        path = shutil.which(tool)
+        say(bool(path) or name.endswith("(opcional)") or (name.startswith("VS") and not cfg["open_vscode"]),
+            f"{name}: {path or 'no está en el PATH'}")
+    if shutil.which("gh"):
+        p = run(["gh", "auth", "status"], check=False)
+        say(p.returncode == 0, "gh tiene sesión iniciada" if p.returncode == 0 else "gh sin sesión: ejecuta «gh auth login»")
+    for repo in cfg["repos"]:
+        try:
+            d = ensure_clone(cfg, repo)
+            git(d, "fetch", "-q", "origin", timeout=120)
+            default = default_branch(d)
+            pushable = git(d, "push", "--dry-run", "-q", "origin", f"origin/{default}:refs/heads/{default}",
+                           check=False).returncode == 0
+            has_board = read_board(d, default) is not None
+            say(pushable and has_board, f"{repo}: rama {default}"
+                + ("" if has_board else f", sin {BOARD}") + ("" if pushable else ", NO puedo hacer push"))
+        except Exception as e:
+            say(False, f"{repo}: {e}")
+    print("Todo listo." if ok else "Hay cosas que arreglar (arriba).")
+    return ok
+
+
+def main():
+    cfg = load_config()
+    if "--comprobar" in sys.argv:
+        sys.exit(0 if check(cfg) else 1)
+    os.makedirs(cfg["workdir"], exist_ok=True)
+    log(f"Agente del tablero en marcha: {len(cfg['repos'])} repos, cada {cfg['interval_seconds']} s")
+    recover(cfg)
+    last_update = 0
+    while True:
+        if cfg.get("self_update") and time.time() - last_update > 600 and "--una-vez" not in sys.argv:
+            last_update = time.time()
+            self_update()
+        hit = None
+        try:
+            hit = scan(cfg, "cola")
+            if hit:
+                process(cfg, *hit)
+        except Exception as e:
+            log(f"Error inesperado: {e}\n{traceback.format_exc()}")
+        if "--una-vez" in sys.argv:
+            return
+        if not hit:
+            time.sleep(int(cfg["interval_seconds"]))
+
+
+if __name__ == "__main__":
+    main()
