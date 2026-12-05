@@ -9,6 +9,26 @@
 #     notes: ""              # qué falta y por dónde seguir
 #     updated: 2026-12-05
 project: tablero
-description: ""
+description: "Tablero kanban que lee .board/tasks.yaml de todos los repos vía la API de GitHub"
 updated: 2026-12-05
-tasks: []
+tasks:
+  - id: T-001
+    title: Tablero kanban que lee los tasks.yaml de cada repo
+    status: hecho
+    area: frontend
+    updated: 2026-12-05
+  - id: T-002
+    title: Mostrar subtareas y decisiones abiertas en las tarjetas
+    status: revision
+    area: frontend
+    notes: "Campo opcional `subtasks` en cada tarea (title, status o done, notes). Las que empiezan por «Decidir» salen marcadas. Probar con los repos reales."
+    updated: 2026-12-05
+    subtasks:
+      - title: Leer `subtasks` del YAML
+        status: hecho
+      - title: Barra de progreso y lista desplegable en la tarjeta
+        status: hecho
+      - title: Aviso de decisiones abiertas
+        status: hecho
+      - title: Revisarlo con los tableros reales
+        status: pendiente

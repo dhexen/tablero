@@ -99,6 +99,18 @@ a{color:var(--accent)}
 .card details{font-size:13px}
 .card summary{cursor:pointer;color:var(--muted);font-size:12px}
 .card details p{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.card .subs summary{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.subbar{width:48px;height:5px;border-radius:99px;background:var(--line);overflow:hidden;flex:none}
+.subbar span{display:block;height:100%;background:var(--s-hecho)}
+.pill.decide{background:var(--warn-bg);border-color:transparent;color:var(--warn-ink);font-weight:500}
+.subs ul{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.subs li{display:flex;gap:6px;align-items:baseline;overflow-wrap:anywhere}
+.subs li small{display:block;color:var(--muted);font-size:12px;white-space:pre-wrap}
+.subs .mk{flex:none;width:1em;text-align:center;color:var(--muted)}
+.subs .sub-hecho > span:last-child{color:var(--muted);text-decoration:line-through}
+.subs .sub-hecho .mk{color:var(--s-hecho)}
+.subs .sub-en_curso .mk,.subs .sub-revision .mk{color:var(--s-en_curso)}
+.subs .decision:not(.sub-hecho) > span:last-child{font-weight:500}
 .more{align-self:flex-start}
 
 .problems{border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:var(--surface);font-size:13px}
@@ -289,6 +301,20 @@ async function listMyRepos(token) {
 }
 
 /* ---------- formato del tablero ---------- */
+/* Subtareas: pasos de una tarea o decisiones por tomar. Admite `status`
+   (mismos estados que las tareas) o `done: true`; un texto suelto cuenta
+   como subtarea pendiente. Las que empiezan por «Decidir» se marcan aparte
+   para que una decisión abierta no pase desapercibida en la tarjeta. */
+function parseSubtasks(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map((s) => {
+    if (s == null) return null;
+    if (typeof s !== "object") return { title: String(s), status: "pendiente", notes: "", decision: /^decidir\b/i.test(String(s)) };
+    if (s.title == null) return null;
+    const status = s.done === true ? "hecho" : (normStatus(s.status) || "pendiente");
+    return { title: String(s.title), status, notes: s.notes != null ? String(s.notes) : "", decision: s.decision === true || /^decidir\b/i.test(String(s.title)) };
+  }).filter(Boolean);
+}
 function parseBoard(text, repo) {
   let doc;
   try { doc = jsyaml.load(text); } catch (e) { throw new Error("El YAML no es válido: " + String(e.message || e).split("\n")[0]); }
@@ -305,6 +331,7 @@ function parseBoard(text, repo) {
       area: t.area != null ? String(t.area) : "",
       notes: t.notes != null ? String(t.notes) : "",
       updated: toDate(t.updated),
+      subtasks: parseSubtasks(t.subtasks),
     };
   });
   const latest = tasks.reduce((m, t) => (t.updated && (!m || t.updated > m) ? t.updated : m), null);
@@ -320,11 +347,15 @@ function sampleProjects() {
   const d = (n) => { const x = new Date(); x.setDate(x.getDate() - n); return x; };
   const mk = (repo, name, rows) => ({
     repo, name, description: "", unknown: 0, updated: d(Math.min(...rows.map((r) => r[4]))),
-    tasks: rows.map(([id, title, status, priority, days, notes, area]) => ({ repo, id, title, status, priority, updated: d(days), notes: notes || "", area: area || "" })),
+    tasks: rows.map(([id, title, status, priority, days, notes, area, subs]) => ({ repo, id, title, status, priority, updated: d(days), notes: notes || "", area: area || "", subtasks: parseSubtasks(subs) })),
   });
   return [
     mk("ejemplo/api-gastos", "API de gastos", [
-      ["T-014", "Endpoint de exportación a CSV", "en_curso", "alta", 2, "Falta paginar cuando hay más de 10.000 filas.", "api"],
+      ["T-014", "Endpoint de exportación a CSV", "en_curso", "alta", 2, "Falta paginar cuando hay más de 10.000 filas.", "api", [
+        { title: "Consulta y serialización a CSV", status: "hecho" },
+        { title: "Paginar por encima de 10.000 filas", status: "en_curso" },
+        { title: "Decidir: descarga directa o enlace por correo", status: "pendiente", notes: "Directa es más simple; por correo aguanta exportaciones grandes." },
+      ]],
       ["T-013", "Migrar autenticación a tokens con caducidad", "revision", "alta", 5, "Probar el flujo de renovación antes de fusionar.", "auth"],
       ["T-015", "Tests de integración del módulo de categorías", "pendiente", "media", 9, "", "tests"],
       ["T-016", "Documentar variables de entorno en el README", "pendiente", "baja", 12, "", "docs"],
@@ -383,7 +414,7 @@ function visibleTasks() {
   return state.projects
     .filter((p) => !state.selected || p.repo === state.selected)
     .flatMap((p) => p.tasks.map((t) => ({ ...t, projectName: p.name })))
-    .filter((t) => !q || fold(`${t.title} ${t.notes} ${t.id} ${t.area} ${t.projectName}`).includes(q));
+    .filter((t) => !q || fold(`${t.title} ${t.notes} ${t.id} ${t.area} ${t.projectName} ${(t.subtasks || []).map((s) => `${s.title} ${s.notes}`).join(" ")}`).includes(q));
 }
 function sortTasks(list, status) {
   const time = (t) => (t.updated ? t.updated.getTime() : 0);
@@ -438,7 +469,23 @@ function card(t) {
       stale ? h("span", { class: "pill stale" }, `parado ${d} días`) : null,
       t.area && h("span", { class: "pill" }, t.area),
       t.updated && !stale ? h("span", null, ago(t.updated)) : null),
+    subtaskBlock(t),
     t.notes && h("details", null, h("summary", null, "Notas"), h("p", null, t.notes)));
+}
+function subtaskBlock(t) {
+  const subs = t.subtasks || [];
+  if (!subs.length) return null;
+  const done = subs.filter((s) => s.status === "hecho").length;
+  const openDecisions = subs.filter((s) => s.decision && s.status !== "hecho").length;
+  const mark = { hecho: "✓", en_curso: "◐", revision: "◐", pendiente: "○" };
+  return h("details", { class: "subs" },
+    h("summary", null,
+      h("span", { class: "subbar", "aria-hidden": "true" }, h("span", { style: `width:${Math.round((done / subs.length) * 100)}%` })),
+      `Subtareas ${done}/${subs.length}`,
+      openDecisions ? h("span", { class: "pill decide" }, openDecisions === 1 ? "1 decisión abierta" : `${openDecisions} decisiones abiertas`) : null),
+    h("ul", null, subs.map((s) => h("li", { class: `sub-${s.status}${s.decision ? " decision" : ""}` },
+      h("span", { class: "mk", "aria-label": s.status }, mark[s.status] || "○"),
+      h("span", null, s.title, s.notes ? h("small", null, s.notes) : null)))));
 }
 function renderBoard() {
   const tasks = visibleTasks();
