@@ -1,0 +1,14 @@
+# Tablero de tareas. Lo lee https://github.com/dhexen/tablero
+# Estados: pendiente, en_curso, revision, hecho
+# Ejemplo de tarea:
+#   - id: T-001
+#     title: Título corto en una línea
+#     status: pendiente
+#     priority: media        # alta, media, baja (opcional)
+#     area: frontend         # opcional
+#     notes: ""              # qué falta y por dónde seguir
+#     updated: 2026-12-05
+project: tablero
+description: ""
+updated: 2026-12-05
+tasks: []
