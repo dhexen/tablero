@@ -24,4 +24,5 @@ Requisitos: `git` con permiso de push a tus repos, `python3`, `claude` con sesi�
 - Ver qué hace: `journalctl --user -u tablero-agente -f`
 - Comprobar la configuración: `python3 ~/tablero/agente/agente.py --comprobar`
 - Configuración: `~/.config/tablero-agente/config.json` (repos, ramas base, tiempo máximo, aviso por ntfy). Tras cambiarla: `systemctl --user restart tablero-agente`.
+- Probar el aviso al móvil: `python3 ~/tablero/agente/agente.py --probar-aviso` (necesita `ntfy_topic` en la configuración y la app ntfy suscrita a ese tema).
 - Se actualiza solo: cada 10 minutos hace `git pull` de este repo y se reinicia si hay versión nueva.

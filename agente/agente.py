@@ -15,6 +15,7 @@ Las tareas se procesan de una en una. Solo usa la biblioteca estándar de Python
 Uso:  python3 agente.py            (bucle, lo arranca el servicio de systemd)
       python3 agente.py --comprobar (revisa configuración, repos, claude, gh y VS Code)
       python3 agente.py --una-vez   (una sola pasada, para pruebas)
+      python3 agente.py --probar-aviso (manda un aviso de prueba por ntfy)
 """
 import datetime
 import json
@@ -311,25 +312,44 @@ def create_pr(cfg, repo, d, base, branch, title, body):
     return f"https://github.com/{repo}/compare/{base}...{branch}?expand=1"
 
 
-def notify(cfg, title, msg, url=None):
+BOARD_URL = "https://dhexen.github.io/tablero/"
+
+
+def notify(cfg, title, msg, url=None, kind="ok"):
+    """Aviso al móvil con ntfy (https://ntfy.sh). kind: inicio (silencioso), ok, error (prioridad alta)."""
     topic = cfg.get("ntfy_topic")
     if not topic:
         return
+    tags = {"inicio": ["robot"], "ok": ["white_check_mark"], "error": ["warning"]}[kind]
+    priority = {"inicio": 2, "ok": 3, "error": 4}[kind]
+    actions = []
+    if url:
+        actions.append({"action": "view", "label": "Pull request", "url": url})
+    actions.append({"action": "view", "label": "Tablero", "url": BOARD_URL})
+    payload = {"topic": topic, "title": title, "message": msg[:1500], "tags": tags, "priority": priority,
+               "click": url or BOARD_URL, "actions": actions}
     try:
-        req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=msg[:1000].encode("utf-8"), method="POST")
-        req.add_header("Title", title.encode("utf-8").decode("latin-1", "replace"))
-        if url:
-            req.add_header("Click", url)
+        req = urllib.request.Request(cfg.get("ntfy_server", "https://ntfy.sh").rstrip("/"),
+                                     data=json.dumps(payload).encode("utf-8"), method="POST",
+                                     headers={"Content-Type": "application/json"})
         urllib.request.urlopen(req, timeout=15)
+        return True
     except Exception as e:  # el aviso no debe tumbar al agente
         log(f"No he podido avisar por ntfy: {e}")
+        return False
+
+
+def first_lines(text, n=4):
+    lines = [l for l in text.strip().splitlines() if l.strip()]
+    out = "\n".join(lines[:n])
+    return out + ("\n…" if len(lines) > n else "")
 
 
 def process(cfg, repo, d, default, tid, block_text, title):
     base = cfg["bases"].get(repo, default)
     log(f"{repo} {tid}: empiezo «{title}» (rama base {base})")
     commit_board(d, default, tid, {"agent": "trabajando", "updated": today()}, f"Agente: empiezo {tid}")
-    notify(cfg, f"{tid} empezada", f"{repo}: {title}")
+    notify(cfg, f"{tid} · el PC ha empezado", f"{repo.split('/')[1]}: {title}", kind="inicio")
     try:
         git(d, "fetch", "-q", "origin")
         branch = f"agente/{tid.lower()}-{slug(title)}"
@@ -361,7 +381,8 @@ def process(cfg, repo, d, default, tid, block_text, title):
                      {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": notes,
                       "updated": today()},
                      f"Agente: {tid} a revisión")
-        notify(cfg, f"{tid} {'lista para revisar' if ok else 'con problemas'}", f"{repo}: {title}", pr)
+        notify(cfg, f"{tid} · {'lista para revisar' if ok else 'terminó con problemas'}",
+               f"{repo.split('/')[1]}: {title}\n\n{first_lines(report)}", pr, kind="ok" if ok else "error")
     except Exception as e:
         log(f"{repo} {tid}: error: {e}\n{traceback.format_exc()}")
         try:
@@ -371,7 +392,7 @@ def process(cfg, repo, d, default, tid, block_text, title):
                          f"Agente: {tid} falló")
         except Exception as e2:
             log(f"Tampoco he podido marcar el error en el tablero: {e2}")
-        notify(cfg, f"{tid} falló", f"{repo}: {e}")
+        notify(cfg, f"{tid} · el agente falló", f"{repo.split('/')[1]}: {title}\n\n{e}", kind="error")
     finally:
         git(d, "checkout", "-q", "-f", default, check=False)
 
@@ -456,6 +477,13 @@ def check(cfg):
 
 def main():
     cfg = load_config()
+    if "--probar-aviso" in sys.argv:
+        if not cfg.get("ntfy_topic"):
+            sys.exit("No hay «ntfy_topic» en la configuración.")
+        sent = notify(cfg, "T-000 · lista para revisar", "test: Aviso de prueba del agente del tablero\n\n"
+                      "Así te llegará cada tarea terminada. Pulsa para abrir el pull request.",
+                      "https://github.com/dhexen/tablero", kind="ok")
+        sys.exit(print("Aviso enviado.") if sent else 1)
     if "--comprobar" in sys.argv:
         sys.exit(0 if check(cfg) else 1)
     os.makedirs(cfg["workdir"], exist_ok=True)
