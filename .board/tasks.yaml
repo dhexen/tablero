@@ -84,4 +84,4 @@ tasks:
     description: "crea un readme que ponga \"hola\""
     status: en_curso
     updated: 2026-12-05
-    agent: cola
+    agent: trabajando
