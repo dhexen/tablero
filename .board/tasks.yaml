@@ -64,9 +64,9 @@ tasks:
     title: Mover tarjetas desde el tablero y que un PC Linux de casa trabaje solo en ellas
     description: "Mover tareas entre columnas desde el tablero (arrastrando, o con botones en la ficha en el móvil). Al pasar una a «En curso» queda en cola; un servicio en el PC Linux (192.168.1.138) la recoge, abre VS Code, lanza Claude Code sin supervisión en una rama aparte, abre un pull request y la pasa a «En revisión»."
     why: "Poder lanzar trabajo desde el móvil sin estar delante del ordenador, y encontrarlo hecho y listo para revisar."
-    status: en_curso
+    status: hecho
     area: agente
-    notes: "Hecho el tablero (mover tareas) y el agente (agente/). Probado en local con un repo falso: cola → trabajando → revisión, rama y PR, recuperación si se corta. Falta: instalarlo en el PC Linux con agente/install.sh (el SSH de esa máquina está cerrado, lo tiene que hacer el usuario) y probar con una tarea real en el repo test."
+    notes: "Instalado en el PC Linux y probado con una tarea real (T-006, PR #1). Claude usa un token de larga duración (claude setup-token) guardado en ~/.config/tablero-agente/secretos. Avisos por ntfy activos. VS Code desactivado (open_vscode: false)."
     updated: 2026-12-05
     subtasks:
       - title: Mover tareas desde el tablero (arrastrar y botones en la ficha)
@@ -78,12 +78,5 @@ tasks:
       - title: Instalador como servicio de systemd
         status: hecho
       - title: Instalarlo en el PC Linux y probar con una tarea real
-        status: pendiente
-  - id: T-006
-    title: "test"
-    description: "crea un readme que ponga \"hola\""
-    status: revision
-    updated: 2026-12-05
-    agent: hecho
-    agent_notes: "05/12 23:01 · Terminado. **T-006: README con «hola»**\n\nHe añadido la línea «hola» al `README.md` de la raíz, debajo del título `# tablero` y separada de él por una línea en blanco. Está en dos commits en la rama `agente/t-006-test`.\n\n**Decisión:** ya había un `README.md` en la raíz que solo tenía `# tablero`. En vez de crear otro o borrar lo que había, he dejado el título y he puesto «hola» debajo.\n\n**Comprobado:** solo he mirado que el fichero queda bien. No he ejecutado tests ni build porque el proyecto no tiene ni unos ni otro (es `index.html` y el script de `agente/`).\n\n**Para revisar:** si querías que el README pusiera **solo** «hola», sin el título, basta con quitar la primera línea.\n\n(Coste aproximado: 0.11 USD)"
-    pr: "https://github.com/dhexen/tablero/pull/1"
+        status: hecho
+
