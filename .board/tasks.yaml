@@ -82,7 +82,7 @@ tasks:
   - id: T-006
     title: "test"
     description: "crea un readme que ponga \"hola\""
-    status: revision
+    status: en_curso
     updated: 2026-12-05
-    agent: error
+    agent: cola
     agent_notes: "05/12 22:48 · Terminó con problemas. Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs\n\n(No hay cambios: no he abierto pull request.)"
