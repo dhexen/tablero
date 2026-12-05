@@ -19,6 +19,8 @@ bash ~/tablero/agente/install.sh
 
 Requisitos: `git` con permiso de push a tus repos, `python3`, `claude` con sesión iniciada; `code` y `gh` (con `gh auth login`) son opcionales pero recomendables.
 
+Para que Claude trabaje sin supervisión necesita un token de larga duración: ejecuta `claude setup-token` y guarda la línea `CLAUDE_CODE_OAUTH_TOKEN=…` en `~/.config/tablero-agente/secretos`.
+
 ## Día a día
 
 - Ver qué hace: `journalctl --user -u tablero-agente -f`

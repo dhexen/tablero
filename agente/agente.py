@@ -30,6 +30,8 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.expanduser(os.environ.get("TABLERO_AGENTE_CONFIG", "~/.config/tablero-agente/config.json"))
+# Variables secretas para Claude (p. ej. CLAUDE_CODE_OAUTH_TOKEN=… de «claude setup-token»), una por línea.
+SECRETS_PATH = os.path.join(os.path.dirname(CONFIG_PATH), "secretos")
 BOARD = ".board/tasks.yaml"
 DEFAULTS = {
     "repos": [],                 # ["usuario/repo", …]
@@ -66,8 +68,22 @@ def load_config():
     return cfg
 
 
-def run(args, cwd=None, check=True, timeout=600, input=None):
-    p = subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=timeout, input=input)
+def secrets_env():
+    env = dict(os.environ)
+    try:
+        with open(SECRETS_PATH, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    env[k.strip().removeprefix("export ").strip()] = v.strip().strip('"').strip("'")
+    except FileNotFoundError:
+        pass
+    return env
+
+
+def run(args, cwd=None, check=True, timeout=600, input=None, env=None):
+    p = subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=timeout, input=input, env=env)
     if check and p.returncode != 0:
         out = (p.stderr or p.stdout or "").strip()[-800:]
         raise RuntimeError(f"«{' '.join(args[:3])}» falló ({p.returncode}): {out}")
@@ -279,7 +295,7 @@ def open_vscode(cfg, d):
 def run_claude(cfg, d, prompt):
     args = [cfg["claude"], "-p", prompt, "--output-format", "json", *cfg.get("claude_args", [])]
     try:
-        p = run(args, cwd=d, check=False, timeout=int(cfg["timeout_minutes"]) * 60)
+        p = run(args, cwd=d, check=False, timeout=int(cfg["timeout_minutes"]) * 60, env=secrets_env())
     except subprocess.TimeoutExpired:
         return False, f"Claude no terminó en {cfg['timeout_minutes']} minutos y lo he parado."
     try:
@@ -456,6 +472,20 @@ def check(cfg):
         path = shutil.which(tool)
         say(bool(path) or name.endswith("(opcional)") or (name.startswith("VS") and not cfg["open_vscode"]),
             f"{name}: {path or 'no está en el PATH'}")
+    if shutil.which(cfg["claude"]):
+        try:
+            p = run([cfg["claude"], "-p", "Responde solo: OK", "--output-format", "json"], check=False, timeout=180,
+                    env=secrets_env(), cwd=os.path.expanduser("~"))
+            try:
+                data = json.loads(p.stdout.strip())
+            except ValueError:
+                data = {"is_error": True, "result": (p.stderr or p.stdout).strip()[-300:]}
+            good = p.returncode == 0 and not data.get("is_error")
+            say(good, "Claude responde sin supervisión" if good else
+                f"Claude no puede trabajar sin supervisión: {str(data.get('result'))[:300]}\n"
+                f"       Ejecuta «claude setup-token» y guarda la línea CLAUDE_CODE_OAUTH_TOKEN=… en {SECRETS_PATH}")
+        except subprocess.TimeoutExpired:
+            say(False, "Claude no respondió en 3 minutos")
     if shutil.which("gh"):
         p = run(["gh", "auth", "status"], check=False)
         say(p.returncode == 0, "gh tiene sesión iniciada" if p.returncode == 0 else "gh sin sesión: ejecuta «gh auth login»")
