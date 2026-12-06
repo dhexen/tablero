@@ -161,3 +161,9 @@ tasks:
         notes: "El agente ya cubre todos los repos que tiene configurados. Si «todos los proyectos» incluye tus sesiones interactivas en otros PCs, hay que añadir una pauta en el CLAUDE.md o el settings de cada repo, y eso supone tocar todos los repos."
         options: ["Solo en el agente del PC Linux", "Agente y además una pauta de modelos en el CLAUDE.md de cada repo", "Agente y además fijar un modelo por defecto en .claude/settings.json de cada repo"]
         answer: "Agente y además una pauta de modelos en el CLAUDE.md de cada repo"
+  - id: T-009
+    title: "Añadir proyecto"
+    description: "Me gustaria añadir una nueva funcionalidad que sea \"añadir proyecto\", con esto quiero que se añada un nuevo proyecto en github y que el token cogiera ese proyecto para poder mostrarlo aqui en este tablero. Eso sería posible?"
+    why: "Si estoy fuera y se me ocurre alguna idea nueva de un proyecto, poder generar el proyecto y empezar a trabajar en el"
+    status: pendiente
+    updated: 2026-12-06
