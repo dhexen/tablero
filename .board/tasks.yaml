@@ -268,3 +268,9 @@ tasks:
         status: hecho
       - title: "Informe del PC con el layout D y URL de mockups"
         status: hecho
+  - id: T-014
+    title: "Mejora grafica"
+    description: "Quiero confirmar que el uso y el output de lanzar cosas por aqui es lo mismo que lanzarlas desde el vs code. Tanto a nivel de recursos como de explicacion de salida.\n\nSe podria ampliar el popup de la tarea al margen total de la pantalla para tener una vision mejor de la respuesta y sacarla con tablas, graficos o simple texto dependiendo de lo que sea necesario. Ademas la organizacion del output me gustaria mantenerla pero como el popup ocuparia toda la pantalla se podria rehacer  pero sobretodo quiero la misma potencia y las mismas habilidades que usando vs code y el mismo output con sus explicaciones"
+    why: "Me da la sensacion de que no tengo la misma potencia del agente y que el output es muy pobre en comparacion con vscode"
+    status: pendiente
+    updated: 2026-12-06
