@@ -167,3 +167,8 @@ tasks:
     why: "Si estoy fuera y se me ocurre alguna idea nueva de un proyecto, poder generar el proyecto y empezar a trabajar en el"
     status: pendiente
     updated: 2026-12-06
+  - id: T-010
+    title: "Mejoras"
+    description: "Quiero que el menu de arriba se quede fijo aunque se haga scroll.\nProyectos y el box de buscar se tienen que ver siempre"
+    status: pendiente
+    updated: 2026-12-06
