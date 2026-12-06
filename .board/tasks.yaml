@@ -191,4 +191,4 @@ tasks:
     description: "Quiero que el menu de arriba se quede fijo aunque se haga scroll.\nProyectos y el box de buscar se tienen que ver siempre"
     status: en_curso
     updated: 2026-12-06
-    agent: cola
+    agent: trabajando
