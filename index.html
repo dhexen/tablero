@@ -182,7 +182,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   .top .actions .btn{flex:1}
 }
 /* Móvil: cabecera compacta, proyectos en franja con scroll y una columna a la vez con pestañas */
-.tabs,.menu-btn{display:none}
+.tabs,.menu-btn,.back{display:none}
 @media (max-width:560px){
   .wrap{padding-top:0;gap:12px}
   .sticky{margin-top:0;padding-top:10px;padding-bottom:8px;gap:8px;max-height:none;overflow:visible}
@@ -193,8 +193,15 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   .top .actions{display:none;flex-wrap:wrap}
   .top .actions.open{display:flex}
   .top .actions .btn{flex:1 1 45%;min-height:42px}
-  .projects{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity;padding-bottom:4px;margin:0 calc(-1*var(--px));padding-left:var(--px);padding-right:var(--px)}
-  .proj{flex:none;min-width:120px;max-width:200px;padding:6px 10px;scroll-snap-align:start}
+  /* Dos pantallas: lista de proyectos y, al elegir uno, su tablero con botón para volver */
+  .projects{flex-direction:column;flex-wrap:nowrap;gap:10px}
+  .proj{min-width:0;max-width:none;width:100%;padding:14px;min-height:64px}
+  .proj .name{font-size:16px}
+  .proj .sub{font-size:13px}
+  .wrap[data-view="list"] .tools,.wrap[data-view="list"] .tabs,.wrap[data-view="list"] .board,.wrap[data-view="list"] .back{display:none}
+  .wrap[data-view="list"] .sticky{position:static;border-bottom:0}
+  .wrap[data-view="board"] .projects{display:none}
+  .back{display:block;text-align:left;min-height:44px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .tools input[type=search]{flex:1 1 100%;max-width:none;font-size:16px;min-height:40px}
   .tools .count{display:none}
   .tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
@@ -246,7 +253,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="wrap" id="wrap" data-view="list">
   <div class="sticky">
   <div class="top">
     <h1>Tablero de proyectos</h1>
@@ -268,6 +275,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <input type="search" id="search" placeholder="Buscar en títulos, descripciones, notas o IDs" aria-label="Buscar tareas">
     <span class="count" id="count"></span>
   </div>
+  <button class="btn back" id="btn-back" type="button">← Proyectos</button>
   <div class="tabs" id="tabs" role="tablist" aria-label="Estados"></div>
   </div>
 
@@ -388,7 +396,7 @@ const PRIO = { alta: 0, high: 0, media: 1, medium: 1, baja: 2, low: 2 };
 const HUES = [222, 158, 28, 286, 192, 344, 96, 50];
 
 let config = { token: "", repos: [] };
-const state = { projects: [], problems: [], selected: null, query: "", demo: false, loading: false, loadedAt: null, showAllDone: false, tab: "en_curso" };
+const state = { projects: [], problems: [], selected: null, query: "", demo: false, loading: false, loadedAt: null, showAllDone: false, tab: "en_curso", mview: "list" };
 
 /* ---------- utilidades ---------- */
 const $ = (id) => document.getElementById(id);
@@ -1046,6 +1054,12 @@ function sortTasks(list, status) {
 }
 
 $("btn-menu").onclick = () => { const o = $("actions").classList.toggle("open"); $("btn-menu").setAttribute("aria-expanded", String(o)); };
+function applyView() {
+  $("wrap").dataset.view = state.mview;
+  const p = state.projects.find((x) => x.repo === state.selected);
+  $("btn-back").textContent = `← Proyectos · ${p ? p.name : "Todos"}`;
+}
+$("btn-back").onclick = () => { state.mview = "list"; applyView(); window.scrollTo({ top: 0 }); };
 function renderTop() {
   $("btn-refresh").disabled = state.loading;
   $("btn-refresh").textContent = state.loading ? "Cargando…" : "Actualizar";
@@ -1067,7 +1081,7 @@ function renderProjects() {
   const item = (key, name, c, sub, color, tasks) => {
     const total = c.pendiente + c.en_curso + c.revision + c.hecho;
     return h("button", { class: "proj", type: "button", "aria-pressed": String(state.selected === key),
-        onclick: () => { state.selected = key; state.showAllDone = false; renderProjects(); renderBoard(); } },
+        onclick: () => { state.selected = key; state.showAllDone = false; state.mview = "board"; renderProjects(); renderBoard(); applyView(); window.scrollTo({ top: 0 }); } },
       h("span", { class: "name" }, color && h("span", { class: "dot", style: `--pc:${color}` }), name),
       h("span", { class: "bar", title: STATUSES.map((s) => `${s.label}: ${c[s.key]}`).join(" · ") },
         total ? STATUSES.map((s) => c[s.key] ? h("span", { style: `flex:${c[s.key]};background:var(--s-${s.key})` }) : null) : null),
@@ -1390,7 +1404,7 @@ function renderUsage() {
     updated && !isNaN(updated) ? h("small", { title: "Cuándo lo midió el PC" }, minutesAgo(updated)) : null);
 }
 
-function renderAll() { renderUsage(); renderTop(); renderBanner(); renderProjects(); renderBoard(); renderProblems(); }
+function renderAll() { applyView(); renderUsage(); renderTop(); renderBanner(); renderProjects(); renderBoard(); renderProblems(); }
 
 /* ---------- configuración ---------- */
 function setStatus(msg, isErr) { const s = $("cfg-status"); s.textContent = msg || ""; s.className = "status" + (isErr ? " err" : ""); }
