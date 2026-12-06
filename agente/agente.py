@@ -22,8 +22,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import urllib.request
@@ -125,6 +127,12 @@ def claude_env(cfg):
     que Claude puede hacer commits en local pero no push, ni borrar ramas o repos. Es un cinturón, no una jaula:
     Claude corre con tu usuario; el muro de verdad es el token limitado y la protección de ramas (README)."""
     env = secrets_env()
+    # Claude Code copia los alias de tu bash (Omakub pone ls=eza…): un alias raro puede colgar una orden y con ella
+    # toda la tarea. Este fichero, que Claude carga antes de cada orden, los quita.
+    shell_file = os.path.join(cfg["workdir"], "claude-shell.sh")
+    with open(shell_file, "w", encoding="utf-8") as f:
+        f.write("# Lo genera el agente del tablero: Claude trabaja sin los alias de tu shell.\nunalias -a 2>/dev/null || true\n")
+    env.setdefault("CLAUDE_ENV_FILE", shell_file)
     if cfg.get("claude_github"):
         return env
     for k in GITHUB_SECRETS + ("NTFY_TOKEN",):
@@ -646,6 +654,68 @@ def rate_limits(events):
     return limits
 
 
+class ClaudeRun:
+    def __init__(self, stdout, stderr, returncode, timed_out=False, lingered=False):
+        self.stdout, self.stderr, self.returncode = stdout, stderr, returncode
+        self.timed_out, self.lingered = timed_out, lingered
+
+
+def kill_group(proc):
+    """Cierra Claude y todo lo que lanzó (órdenes colgadas, servidores…): van en su propio grupo de procesos."""
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(10)
+    except (ProcessLookupError, PermissionError):
+        pass
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    except AttributeError:   # sin grupos de procesos (Windows, solo en pruebas)
+        proc.kill()
+
+
+def run_until_result(args, cwd, timeout, env, grace=60):
+    """Como subprocess.run, pero si Claude ya dio su resultado y el proceso no se cierra (se queda esperando a
+    algo que dejó en segundo plano, como una orden colgada), lo cierra al minuto en vez de esperar al tiempo máximo."""
+    proc = subprocess.Popen(args, cwd=cwd, env=env, text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, start_new_session=True)
+    out, err, done = [], [], threading.Event()
+
+    def read_out():
+        for line in proc.stdout:
+            out.append(line)
+            if '"result"' in line:
+                try:
+                    if json.loads(line).get("type") == "result":
+                        done.set()
+                except (ValueError, AttributeError):
+                    pass
+    readers = [threading.Thread(target=read_out, daemon=True),
+               threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)]
+    for t in readers:
+        t.start()
+    deadline, timed_out, lingered = time.time() + timeout, False, False
+    while proc.poll() is None:
+        if done.is_set():
+            try:
+                proc.wait(grace)
+            except subprocess.TimeoutExpired:
+                log("Claude ya terminó pero el proceso no se cierra (algo quedó colgado en segundo plano); lo cierro.")
+                kill_group(proc)
+                lingered = True
+            break
+        if time.time() > deadline:
+            kill_group(proc)
+            timed_out = True
+            break
+        time.sleep(1)
+    for t in readers:
+        t.join(15)
+    return ClaudeRun("".join(out), "".join(err), proc.returncode, timed_out, lingered)
+
+
 def run_claude(cfg, d, prompt, session=None, model=None):
     """Lanza Claude Code sin supervisión. Devuelve {ok, text, session, cost, tokens, out, cache, limits}."""
     args = [cfg["claude"], "-p", prompt, "--output-format", "stream-json", "--verbose", *cfg.get("claude_args", []),
@@ -654,9 +724,8 @@ def run_claude(cfg, d, prompt, session=None, model=None):
         args += ["--model", model]
     if session:
         args += ["--resume", session]
-    try:
-        p = run(args, cwd=d, check=False, timeout=int(cfg["timeout_minutes"]) * 60, env=claude_env(cfg))
-    except subprocess.TimeoutExpired:
+    p = run_until_result(args, d, int(cfg["timeout_minutes"]) * 60, claude_env(cfg))
+    if p.timed_out:
         return {"ok": False, "text": f"Claude no terminó en {cfg['timeout_minutes']} minutos y lo he parado.",
                 "session": session}
     events = []
@@ -678,7 +747,7 @@ def run_claude(cfg, d, prompt, session=None, model=None):
     limits = rate_limits(events)
     if limits:
         publish_usage(cfg, limits)
-    return {"ok": not data.get("is_error") and p.returncode == 0,
+    return {"ok": not data.get("is_error") and (p.returncode == 0 or p.lingered),
             "text": str(data.get("result") or "").strip() or "Claude terminó sin dejar mensaje.",
             "session": data.get("session_id") or session,
             "cost": float(data.get("total_cost_usd") or 0), "tokens": tokens, "out": out, "cache": cache,
