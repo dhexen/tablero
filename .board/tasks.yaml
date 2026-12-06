@@ -243,14 +243,15 @@ tasks:
   - id: T-013
     title: "Funcionamiento"
     description: "Mi idea con este tablero es poder trabajar con el como si fuera un visual studio code pero en tarjetas como jira.\n\nCon esto quiero decir que cuando una tarea se complica más de la cuenta o tiene que lanzar algo o por ejemplo, la tarea T-001 de modelos que la estoy lanzando en visual studio code me esta haciendo muchisimas más cosas que la lanzada desde el tablero. Por ejemplo las charlas ted se ha ofrecido a buscarlas el, trabajarlas, hacer los test, etc.. es posible hacer esto aqui? O solo puedo hacer tareas sencillas?\n\nTambién he visto que pierdo toda la conversación anterior cuando hago una segunda o tercera consulta de la misma tarea. Y el formateo de esa charla también debería cambiar y tener un layout con mejor visibilidad"
-    status: revision
+    status: en_curso
     updated: 2026-12-06
-    agent: hecho
+    agent: cola
     agent_model: sonnet
     pr: "https://github.com/dhexen/tablero/pull/11"
     agent_notes: "06/12 12:58 · Terminado. He cambiado el agente y la ficha de T-013. Solo he comprobado que `agente.py` compila y que el JS de `index.html` pasa `node --check`. No he lanzado ninguna tarea de verdad ni abierto el tablero en el navegador, así que ni el hilo ni el historial se han visto funcionando. Todo está en un commit en esta rama.\n\n- **Autonomía:** el agente ya usaba los mismos permisos que en VS Code, así que no hacía falta quitar ninguna restricción. Lo que le frenaba eran los prompts. En `RULES` e `IMPLEMENT` ahora le digo que trabaje como en una sesión interactiva, sin pedir permiso. Debe buscar, descargar, ejecutar, escribir y lanzar tests, y comprobar el resultado real. También debe hacer la tarea completa, no una versión mínima.\n- **Historial:** `agent_notes` ya no se sobrescribe. Un helper, `with_history`, añade cada informe al final. También añade lo que pediste con «Pedir cambios», que antes se borraba al acabar. Las entradas se separan con `---`, las tuyas empiezan por `Tú · `, y se recorta lo más antiguo al pasar de 12.000 caracteres. Lo uso al esperar respuesta, al terminar, en el informe reducido de respaldo y en los errores. El coste de las tareas antiguas ahora suma todos los informes en vez de leer solo el primero.\n- **Hilo en la ficha:** «Informe del PC» pasa a ser «Charla con el PC». Cada mensaje es una burbuja: las tuyas a la derecha y las del PC a la izquierda. El último mensaje va destacado y los anteriores quedan plegados. Las tareas con una sola nota se ven como un mensaje.\n- **Docs:** `agente/README.md` explica qué puede hacer el agente y cómo funciona la charla.\n\n**Qué revisar**\n- **Respuestas a «Decidir»:** no aparecen en la charla. Solo se guarda lo que pides con «Pedir cambios». Se ven en las subtareas.\n- **Tareas ya existentes:** el primer mensaje del hilo será su informe actual.\n- **Dónde probarlo:** una tarea que pase por «Pedir cambios» dos veces. Ahí se ve que se conserva todo y que las burbujas salen bien.\n\n(Modelo: sonnet; coste aproximado: 0.36 USD; tokens: 611 k (10 k de salida, 550 k leídos de caché))\nUso restante: 5 h 87 % (se renueva a las 15:10) · semana 92 % (se renueva el sábado a las 15:00)"
     agent_cost: 0.3604
     agent_tokens: 610606
+    agent_request: "la charla podría estar ordenada de más nueva a más antigua? Así veo las ultimas actualizaciones y no tengo que leerlo todo"
     subtasks:
       - title: "Prompts con más autonomía (como en VS Code)"
         status: hecho
