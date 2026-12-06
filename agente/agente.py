@@ -565,12 +565,20 @@ IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el
   con su estado) para que el tablero las muestre. Si una de las peticiones es demasiado grande para esta tarea
   (varios días de trabajo, un proyecto en sí mismo), no la hagas aquí: descríbela en «tareas_nuevas» con todo lo
   pedido (title, description, why) y se creará una tarea aparte relacionada (T-001b…). Haz en esta lo demás.
-- Si no, tu ÚLTIMO mensaje es el resumen para el pull request y el tablero, en español y breve: qué has hecho,
-  qué has comprobado (tests, build), decisiones tomadas, próximos pasos si quedan y qué debería revisar yo.
+- Si no, tu ÚLTIMO mensaje es el informe para el pull request y el tablero, en español. Escríbelo con la misma
+  riqueza y las mismas explicaciones que darías en una sesión de Visual Studio Code: no lo resumas en tres líneas.
+  Explica qué has hecho y por qué, qué has descubierto, qué has comprobado (con los resultados reales), decisiones
+  tomadas y alternativas descartadas, próximos pasos si quedan y qué debería revisar yo. El tablero lo muestra a
+  pantalla completa y entiende Markdown: usa tablas (`| a | b |`) para comparar o listar datos, bloques de código
+  con su lenguaje para órdenes, salidas y fragmentos, **negritas**, `código en línea`, listas y enlaces. Para
+  mostrar cifras que se entienden mejor en gráfico (comparativas, evolución, reparto) puedes añadir un bloque
+  ```chart con JSON: {"type": "bar" o "line", "title": "…", "unit": "…", "data": [{"label": "…", "value": 1}]}
+  (para varias series: "series": [{"name": "…", "data": [{"label": "…", "value": 1}]}]). Solo si aporta; texto o
+  tabla si basta.
   Formato (el tablero lo enseña como secciones plegables): una primera frase con el estado («Terminado. …»), y
   después secciones, cada una en una línea `**Hecho**`, `**Comprobado**`, `**Decisiones**`, `**Próximos pasos**`,
-  `**Qué revisar**` seguida de viñetas `- …`. Omite las que no apliquen. Termínalo con el estado
-  de las subtareas (mismos títulos que en el plan) y lo aprendido:
+  `**Qué revisar**` seguida de su contenido (viñetas `- …`, tablas, código). Omite las que no apliquen. Termínalo
+  con el estado de las subtareas (mismos títulos que en el plan) y lo aprendido:
   ```json
   {"subtareas": [{"title": "…", "status": "hecho"}],
    "tareas_nuevas": [{"title": "…", "description": "…", "why": "…"}],
@@ -991,7 +999,8 @@ def stop_requested(repo, branch, tid):
 
 
 STEPS_SEP = "\n::pasos::\n"
-STEPS_MAX = 6000
+STEPS_MAX = 12000
+REPORT_MAX = 16000
 
 
 def narration(events, final):
@@ -1005,7 +1014,7 @@ def narration(events, final):
         t = " ".join(t.split())
         if len(t) < 15 or t == final.strip() or t in final:
             continue
-        out.append(f"{stamp} {t[:280]}")
+        out.append(f"{stamp} {t[:700]}")
     return out
 
 
@@ -1107,7 +1116,7 @@ def add_usage(use, r):
 
 
 HISTORY_SEP = "\n\n---\n\n"
-HISTORY_MAX = 30000
+HISTORY_MAX = 60000
 
 
 def with_history(text, tid, entry):
@@ -1300,7 +1309,7 @@ def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, q
     stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
     summary = usage_summary(use, model)
     notes = (f"{stamp} · Necesito que decidas {'esto' if len(questions) == 1 else 'estas cosas'} para seguir. {note}"
-             + (f"\n\n{summary}" if summary else ""))[:4000] + steps_block()
+             + (f"\n\n{summary}" if summary else ""))[:REPORT_MAX] + steps_block()
 
     def changes(text):
         ch = {"agent": "esperando", "agent_session": session, "agent_branch": branch, "agent_model": model,
@@ -1366,7 +1375,7 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
     if summary:
         report += "\n\n" + summary
     stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
-    notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:4000] + steps_block()
+    notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:REPORT_MAX] + steps_block()
 
     def changes(text):
         keep = bool(pr) or not ok   # para pedir cambios o reintentar donde se quedó
@@ -1519,7 +1528,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                 git(d, "push", "-q", "-u", "origin", branch, check=False)
         except Exception as e3:
             log(f"No he podido guardar el avance en la rama: {e3}")
-        failure = (f"El agente falló: {e}" + (f"\n\nEl trabajo hecho está en la rama {branch}." if branch else ""))[:4000]
+        failure = (f"El agente falló: {e}" + (f"\n\nEl trabajo hecho está en la rama {branch}." if branch else ""))[:REPORT_MAX]
         try:
             commit_board(d, default, tid,
                          lambda text: {"status": "revision", "agent": "error", "agent_session": session,
