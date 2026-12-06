@@ -993,8 +993,9 @@ def check(cfg):
         except subprocess.TimeoutExpired:
             say(False, "Claude no respondió en 3 minutos")
     if shutil.which("gh"):
-        p = run(["gh", "auth", "status"], check=False)
-        say(p.returncode == 0, "gh tiene sesión iniciada" if p.returncode == 0 else "gh sin sesión: ejecuta «gh auth login»")
+        p = run(["gh", "api", "user", "--jq", ".login"], check=False, timeout=60)
+        say(p.returncode == 0, f"gh accede a GitHub como {p.stdout.strip()}" if p.returncode == 0 else
+            "gh no accede a GitHub: revisa GH_TOKEN en secretos o ejecuta «gh auth login»")
     say(bool(cfg.get("claude_deny")), f"Claude con {len(cfg.get('claude_deny') or [])} órdenes bloqueadas (claude_deny)")
     if cfg.get("claude_github"):
         say(True, "AVISO: «claude_github» activado: Claude tiene tus credenciales de GitHub")
