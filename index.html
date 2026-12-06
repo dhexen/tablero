@@ -52,6 +52,11 @@ a{color:var(--accent)}
 .top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
 .usage{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:13px;color:var(--muted)}
 .usage:empty{display:none}
+.live p{margin:0 0 6px}
+.live .warn{background:var(--warn-bg);color:var(--warn-ink);border-radius:7px;padding:8px 10px}
+.live .acts{margin:4px 0 8px;padding-left:18px;font-size:13px;color:var(--muted);max-height:220px;overflow:auto}
+.live .acts li{margin:2px 0;overflow-wrap:anywhere}
+.live .acts li:first-child{color:var(--ink)}
 .usage .ut{font-weight:600;color:var(--ink)}
 .usage .uw{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
 .usage .ubar{display:inline-block;width:56px;height:6px;border-radius:3px;background:var(--sunken);overflow:hidden}
@@ -626,7 +631,7 @@ async function moveTask(repo, id, to, merged) {
     const changes = { status: to, updated: todayISO() };
     let queued = false;
     // Pasarla a «en curso» desde el tablero = encargársela al PC.
-    const forget = { agent_session: null, agent_branch: null, agent_request: null };
+    const forget = { agent_session: null, agent_branch: null, agent_request: null, agent_stop: null };
     if (to === "en_curso" && from !== "en_curso") { Object.assign(changes, { agent: "cola" }, forget); queued = true; }
     else if (to !== "en_curso" && (agent === "cola" || agent === "esperando")) Object.assign(changes, { agent: null }, forget);   // sacarla de la cola
     if (merged) Object.assign(changes, { agent_session: null, agent_branch: null });
@@ -914,6 +919,7 @@ function parseBoard(text, repo) {
       agentSession: t.agent_session != null ? String(t.agent_session) : "",
       agentBranch: t.agent_branch != null ? String(t.agent_branch) : "",
       agentRequest: t.agent_request != null ? String(t.agent_request) : "",
+      agentStop: t.agent_stop === true || ["true", "yes", "si", "sí"].includes(fold(t.agent_stop)),
       agentCost: costOf(t),
       agentTokens: Number(t.agent_tokens) || 0,
     };
@@ -1061,6 +1067,7 @@ function card(t) {
     h("button", { class: "title", type: "button", onclick: () => openTask(t) }, t.title),
     h("div", { class: "foot" },
       agentPill(t),
+      livePill(t),
       modelPill(t),
       t.pr ? h("a", { class: "pill", href: t.pr, target: "_blank", rel: "noopener" }, "pull request") : null,
       t.priority === "alta" || t.priority === "high" ? h("span", { class: "pill alta" }, "prioridad alta") : null,
@@ -1139,6 +1146,7 @@ function openTask(t) {
       t.agentCost || t.agentTokens ? h("span", { class: "pill", title: COST_HELP }, `PC: ${money(t.agentCost)}${t.agentTokens ? ` · ${fmtTokens(t.agentTokens)} tokens` : ""}`) : null,
       t.updated && h("span", null, `actualizada ${ago(t.updated)} (${t.updated.toLocaleDateString("es-ES")})`)),
     t.agent === "esperando" && !state.demo ? answerForm(t) : null,
+    t.agent === "trabajando" ? liveBlock(t) : null,
     section("Qué se pidió", t.description ? h("p", null, t.description) : missing("Sin descripción. Añade «description» a la tarea en .board/tasks.yaml.")),
     section("Por qué", t.why ? h("p", null, t.why) : missing("No consta el motivo.")),
     subs.length ? section("Subtareas", [h("div", { class: "subsum" }, subtaskSummary(subs, done, openDecisions)), h("div", { class: "subs" }, subtaskList(subs))]) : null,
@@ -1234,11 +1242,82 @@ function renderProblems() {
 function usageRepo() { return (config.repos || []).find((r) => r.split("/")[1] === "tablero") || null; }
 async function loadUsage() {
   const repo = usageRepo();
-  if (!repo || !config.token) { state.usage = null; return; }
+  if (!repo || !config.token) { state.usage = null; state.live = null; return; }
+  const get = async (name) => {
+    try {
+      const res = await fetch(`https://api.github.com/repos/${repo}/contents/${name}?ref=uso`, { headers: ghHeaders(config.token, true), cache: "no-store" });
+      return res.ok ? await res.json() : null;
+    } catch (_) { return undefined; }
+  };
+  const [u, l] = await Promise.all([get("uso.json"), get("estado.json")]);
+  if (u !== undefined) state.usage = u;
+  if (l !== undefined) state.live = l;
+}
+/* ---------- qué está haciendo el PC (estado.json) ---------- */
+const STALL_MIN = 10;   // sin actividad visible de Claude durante esto: puede estar atascada
+function liveOf(t) {
+  const l = state.live;
+  return l && Array.isArray(l.tareas) ? l.tareas.find((x) => x.repo === t.repo && x.id === t.id) || null : null;
+}
+function minsSince(iso) { const d = new Date(iso); return isNaN(d) ? null : Math.max(0, Math.round((Date.now() - d.getTime()) / 60000)); }
+function pcSilentMins() {
+  const m = state.live && state.live.updated ? minsSince(state.live.updated) : null;
+  return m != null && m >= 5 ? m : null;   // el PC publica cada 2 min mientras trabaja
+}
+function livePill(t) {
+  if (t.agent !== "trabajando") return null;
+  if (t.agentStop) return h("span", { class: "pill stale" }, "parando…");
+  const l = liveOf(t);
+  if (!l) return null;
+  const idle = minsSince(l.actividad_hora), total = minsSince(l.inicio);
+  if (idle != null && idle >= STALL_MIN) return h("span", { class: "pill stale", title: "Puede estar atascada: abre la ficha para pararla" }, `sin actividad ${idle} min`);
+  const last = (l.actividad || []).slice(-1)[0];
+  return h("span", { class: "pill", title: last || "" }, `${l.fase} · ${total} min`);
+}
+function liveBlock(t) {
+  const box = h("div", { class: "live", "data-live": `${t.repo}:${t.id}` });
+  fillLive(box, t);
+  return h("section", null, h("h3", null, "Qué está haciendo el PC"), box);
+}
+function fillLive(box, t) {
+  const l = liveOf(t);
+  const silent = pcSilentMins();
+  const idle = l ? minsSince(l.actividad_hora) : null;
+  const items = [];
+  if (l) {
+    items.push(h("p", null, `Fase: ${l.fase} · lleva ${minsSince(l.inicio)} min · última actividad ${idle === 0 ? "ahora mismo" : `hace ${idle} min`}`));
+    if ((l.actividad || []).length) items.push(h("ol", { class: "acts" }, l.actividad.slice().reverse().map((a) => h("li", null, a))));
+  } else items.push(h("p", { class: "missing" }, state.live ? "El PC todavía no ha dado datos de esta tarea (se actualiza cada 30 s)." : "Sin datos en directo del PC."));
+  if (silent) items.push(h("p", { class: "warn" }, `El PC no da señales desde hace ${silent} min: puede que esté apagado o sin red.`));
+  else if (idle != null && idle >= STALL_MIN) items.push(h("p", { class: "warn" }, `Lleva ${idle} min sin hacer nada visible: puede estar atascada. Si la paras, luego puedes reintentarla donde se quedó o con indicaciones.`));
+  if (!state.demo) items.push(t.agentStop
+    ? h("p", { class: "missing" }, "Has pedido pararla: el PC la parará en menos de un minuto y te dará opciones para seguir.")
+    : h("div", { class: "move" }, h("button", { class: "btn", type: "button", onclick: () => { closeTask(); doStop(t.repo, t.id); } }, "Parar la tarea")));
+  box.replaceChildren(...items);
+}
+function refreshLiveViews() {
+  for (const box of document.querySelectorAll("[data-live]")) {
+    const [repo, id] = [box.dataset.live.slice(0, box.dataset.live.lastIndexOf(":")), box.dataset.live.slice(box.dataset.live.lastIndexOf(":") + 1)];
+    const p = state.projects.find((x) => x.repo === repo);
+    const t = p && p.tasks.find((x) => x.id === id);
+    if (t) fillLive(box, { ...t, projectName: p.name });
+  }
+}
+async function doStop(repo, id) {
+  toast(`Pidiendo al PC que pare ${id}…`);
   try {
-    const res = await fetch(`https://api.github.com/repos/${repo}/contents/uso.json?ref=uso`, { headers: ghHeaders(config.token, true), cache: "no-store" });
-    state.usage = res.ok ? await res.json() : null;
-  } catch (_) {}
+    let done;
+    for (let attempt = 1; ; attempt++) {
+      const { sha, text } = await fetchBoardFile(repo, config.token);
+      const out = setTaskFields(text, id, { agent_stop: true, updated: todayISO() });
+      try { await putBoardFile(repo, config.token, out, sha, `Tablero: parar ${id}`); done = out; break; }
+      catch (e) { if (!e.conflict || attempt >= 3) throw e; }
+    }
+    const i = state.projects.findIndex((p) => p.repo === repo);
+    if (i >= 0) { try { state.projects[i] = parseBoard(done, repo); } catch (_) {} }
+    renderAll();
+    toast(`${id}: el PC la parará en menos de un minuto y te avisará con opciones para seguir.`);
+  } catch (e) { toast(e.message); }
 }
 function minutesAgo(d) {
   const m = Math.round((Date.now() - d.getTime()) / 60000);
@@ -1468,8 +1547,12 @@ async function doMove(repo, id, to, opts = {}) {
 }
 setInterval(async () => {
   if (document.hidden || state.loading || state.demo) return;
+  const busy = state.projects.some((p) => p.tasks.some((t) => t.agent === "trabajando"));
+  if (!busy && Date.now() - (state.usageAt || 0) < 600000) return;
+  state.usageAt = Date.now();
   await loadUsage(); renderUsage();
-}, 600000);
+  if (busy) { renderBoard(); refreshLiveViews(); }
+}, 30000);
 // Mientras el PC tenga algo en cola o en marcha, releo cada minuto para ver cómo va.
 setInterval(() => {
   if (document.hidden || state.loading || state.demo) return;

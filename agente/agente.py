@@ -74,6 +74,8 @@ DEFAULTS = {
     "usage_repo": "",
     "usage_branch": "uso",
     "usage_refresh_minutes": 60,
+    # Tareas a la vez, siempre de repos distintos (del mismo repo, de una en una para que no se pisen).
+    "max_parallel": 2,
 }
 
 # Variables con credenciales de GitHub que no hereda Claude.
@@ -655,9 +657,9 @@ def rate_limits(events):
 
 
 class ClaudeRun:
-    def __init__(self, stdout, stderr, returncode, timed_out=False, lingered=False):
+    def __init__(self, stdout, stderr, returncode, timed_out=False, lingered=False, stopped=False):
         self.stdout, self.stderr, self.returncode = stdout, stderr, returncode
-        self.timed_out, self.lingered = timed_out, lingered
+        self.timed_out, self.lingered, self.stopped = timed_out, lingered, stopped
 
 
 def kill_group(proc):
@@ -676,7 +678,7 @@ def kill_group(proc):
         proc.kill()
 
 
-def run_until_result(args, cwd, timeout, env, grace=60):
+def run_until_result(args, cwd, timeout, env, grace=60, on_event=None, should_stop=None, stop_every=60):
     """Como subprocess.run, pero si Claude ya dio su resultado y el proceso no se cierra (se queda esperando a
     algo que dejó en segundo plano, como una orden colgada), lo cierra al minuto en vez de esperar al tiempo máximo."""
     proc = subprocess.Popen(args, cwd=cwd, env=env, text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -686,17 +688,27 @@ def run_until_result(args, cwd, timeout, env, grace=60):
     def read_out():
         for line in proc.stdout:
             out.append(line)
-            if '"result"' in line:
+            if not line.startswith("{"):
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(e, dict):
+                continue
+            if e.get("type") == "result":
+                done.set()
+            elif on_event:
                 try:
-                    if json.loads(line).get("type") == "result":
-                        done.set()
-                except (ValueError, AttributeError):
+                    on_event(e)
+                except Exception:
                     pass
     readers = [threading.Thread(target=read_out, daemon=True),
                threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)]
     for t in readers:
         t.start()
-    deadline, timed_out, lingered = time.time() + timeout, False, False
+    deadline, timed_out, lingered, stopped = time.time() + timeout, False, False, False
+    next_stop_check = time.time() + stop_every
     while proc.poll() is None:
         if done.is_set():
             try:
@@ -710,10 +722,149 @@ def run_until_result(args, cwd, timeout, env, grace=60):
             kill_group(proc)
             timed_out = True
             break
+        if should_stop and time.time() > next_stop_check:
+            next_stop_check = time.time() + stop_every
+            try:
+                stop = should_stop()
+            except Exception:
+                stop = False
+            if stop:
+                log("Me piden parar la tarea desde el tablero; cierro Claude.")
+                kill_group(proc)
+                stopped = True
+                break
         time.sleep(1)
     for t in readers:
         t.join(15)
-    return ClaudeRun("".join(out), "".join(err), proc.returncode, timed_out, lingered)
+    return ClaudeRun("".join(out), "".join(err), proc.returncode, timed_out, lingered, stopped)
+
+
+# ---------- estado en directo para el tablero ----------
+CURRENT = threading.local()   # tarea del hilo actual: (repo, rama por defecto, id)
+LIVE = {"lock": threading.Lock(), "tasks": {}, "limits": None, "pushed": 0.0, "dirty": False}
+
+
+def now_iso():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def live_start(repo, tid, title, phase):
+    with LIVE["lock"]:
+        LIVE["tasks"][(repo, tid)] = {"repo": repo, "id": tid, "title": title, "fase": phase, "inicio": now_iso(),
+                                      "actividad_hora": now_iso(), "actividad": []}
+        LIVE["dirty"] = True
+
+
+def live_set(repo, tid, **kw):
+    with LIVE["lock"]:
+        t = LIVE["tasks"].get((repo, tid))
+        if t:
+            t.update(kw)
+            LIVE["dirty"] = True
+
+
+def live_end(repo, tid):
+    with LIVE["lock"]:
+        LIVE["tasks"].pop((repo, tid), None)
+        LIVE["dirty"] = True
+
+
+def describe_event(e):
+    """Qué está haciendo Claude, en una línea, a partir de un evento de su salida stream-json."""
+    if e.get("type") != "assistant":
+        return []
+    out = []
+    for c in (e.get("message") or {}).get("content") or []:
+        if not isinstance(c, dict):
+            continue
+        if c.get("type") == "tool_use":
+            i, n = c.get("input") or {}, c.get("name") or "?"
+            path = os.path.basename(str(i.get("file_path") or i.get("notebook_path") or ""))
+            what = {"Read": f"Lee {path}", "Edit": f"Edita {path}", "MultiEdit": f"Edita {path}",
+                    "Write": f"Escribe {path}", "NotebookEdit": f"Edita {path}",
+                    "Grep": f"Busca «{i.get('pattern', '')}»", "Glob": f"Busca ficheros {i.get('pattern', '')}",
+                    "TodoWrite": "Actualiza su lista de pasos", "WebFetch": f"Lee {i.get('url', '')}",
+                    "WebSearch": f"Busca en internet «{i.get('query', '')}»"}.get(n)
+            if not what:
+                if n == "Bash":
+                    what = i.get("description") or f"Ejecuta: {i.get('command', '')}"
+                else:
+                    what = f"{n}: {i.get('description') or i.get('prompt') or ''}"
+            out.append(" ".join(str(what).split())[:140])
+        elif c.get("type") == "text" and str(c.get("text") or "").strip():
+            out.append("Escribe: " + " ".join(str(c["text"]).split())[:120])
+    return out
+
+
+def live_event(e):
+    task = getattr(CURRENT, "task", None)
+    lines = describe_event(e)
+    if not task or not lines:
+        return
+    stamp = time.strftime("%H:%M")
+    with LIVE["lock"]:
+        t = LIVE["tasks"].get((task[0], task[2]))
+        if t:
+            t["actividad"] = (t["actividad"] + [f"{stamp} {x}" for x in lines])[-12:]
+            t["actividad_hora"] = now_iso()
+            LIVE["dirty"] = True
+
+
+def publish_live(cfg, force=False):
+    """uso.json y estado.json en la rama «uso» del repo del tablero (un solo commit que se reescribe). Usa un repo
+    git aparte (estado.git) para no tocar las copias en las que trabaja Claude."""
+    repo = usage_repo(cfg)
+    if not repo:
+        return
+    with LIVE["lock"]:
+        if not force and (not LIVE["dirty"] or time.time() - LIVE["pushed"] < 30):
+            return
+        files = {"estado.json": {"updated": now_iso(), "tareas": [dict(t, actividad=list(t["actividad"]))
+                                                                   for t in LIVE["tasks"].values()]}}
+        if LIVE["limits"]:
+            files["uso.json"] = {"updated": LIVE["limits_at"], **LIVE["limits"]}
+        LIVE["dirty"], LIVE["pushed"] = False, time.time()
+    try:
+        g = os.path.join(cfg["workdir"], "estado.git")
+        if not os.path.isdir(g):
+            run(["git", "init", "-q", "--bare", g])
+        entries = ""
+        for name, data in sorted(files.items()):
+            blob = run(["git", "--git-dir", g, "hash-object", "-w", "--stdin"],
+                       input=json.dumps(data, ensure_ascii=False, indent=1) + "\n").stdout.strip()
+            entries += f"100644 blob {blob}\t{name}\0"
+        tree = run(["git", "--git-dir", g, "mktree", "-z"], input=entries).stdout.strip()
+        commit = run(["git", "--git-dir", g, "-c", "user.name=Agente del tablero",
+                      "-c", "user.email=agente-tablero@users.noreply.github.com", "commit-tree", tree,
+                      "-m", "Estado del PC y uso de Claude (lo actualiza el agente)"]).stdout.strip()
+        run(["git", "--git-dir", g, "push", "-q", "--force", cfg["clone_url"].format(repo=repo),
+             f"{commit}:refs/heads/{cfg['usage_branch']}"], timeout=120)
+    except Exception as e:
+        with LIVE["lock"]:
+            LIVE["dirty"] = True
+        log(f"No he podido publicar el estado del PC: {e}")
+
+
+def live_publisher(cfg):
+    """Hilo que sube el estado cada 30 s si cambió, y cada 2 min mientras haya tareas (para ver que el PC sigue vivo)."""
+    while True:
+        time.sleep(10)
+        with LIVE["lock"]:
+            busy = bool(LIVE["tasks"])
+            if busy and time.time() - LIVE["pushed"] > 120:
+                LIVE["dirty"] = True
+        publish_live(cfg)
+
+
+def stop_requested(repo, branch, tid):
+    """¿Han pulsado «Parar» en el tablero? (agent_stop en la tarea, leído de GitHub con la API)."""
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/contents/{BOARD}?ref={branch}",
+                                 headers={"Accept": "application/vnd.github.raw+json",
+                                          **({"Authorization": f"Bearer {token}"} if token else {})})
+    text = urllib.request.urlopen(req, timeout=20).read().decode("utf-8")
+    lines, blk = task_in(text, tid)
+    return str(get_field(lines, blk, "agent_stop") or "").lower() in ("true", "yes", "si", "sí", "1")
 
 
 def run_claude(cfg, d, prompt, session=None, model=None):
@@ -724,7 +875,9 @@ def run_claude(cfg, d, prompt, session=None, model=None):
         args += ["--model", model]
     if session:
         args += ["--resume", session]
-    p = run_until_result(args, d, int(cfg["timeout_minutes"]) * 60, claude_env(cfg))
+    task = getattr(CURRENT, "task", None)
+    p = run_until_result(args, d, int(cfg["timeout_minutes"]) * 60, claude_env(cfg), on_event=live_event,
+                         should_stop=(lambda: stop_requested(*task)) if task else None)
     if p.timed_out:
         return {"ok": False, "text": f"Claude no terminó en {cfg['timeout_minutes']} minutos y lo he parado.",
                 "session": session}
@@ -739,6 +892,9 @@ def run_claude(cfg, d, prompt, session=None, model=None):
             if isinstance(e, dict):
                 events.append(e)
     data = next((e for e in reversed(events) if e.get("type") == "result"), None)
+    if p.stopped:
+        return {"ok": False, "stopped": True, "text": "La has parado desde el tablero.",
+                "session": next((e["session_id"] for e in events if e.get("session_id")), session)}
     if data is None:
         err = (p.stderr or p.stdout or "").strip()[-1500:]
         return {"ok": False, "text": f"Claude terminó con código {p.returncode} y una salida que no entiendo:\n{err}",
@@ -764,22 +920,13 @@ def usage_repo(cfg):
 def publish_usage(cfg, limits):
     """Deja el último uso de la suscripción en uso.json, en una rama aparte del repo del tablero con un solo commit
     (se reescribe cada vez: no llena el historial ni toca la rama principal)."""
-    repo = usage_repo(cfg)
-    if not repo or not limits:
+    if not usage_repo(cfg) or not limits:
         return
-    try:
-        d = ensure_clone(cfg, repo)
-        data = {"updated": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
-                **{k: limits[k] for k in ("five_hour", "seven_day") if isinstance(limits.get(k), dict)}}
-        blob = run(["git", "hash-object", "-w", "--stdin"], cwd=d,
-                   input=json.dumps(data, ensure_ascii=False, indent=1) + "\n").stdout.strip()
-        tree = run(["git", "mktree", "-z"], cwd=d, input=f"100644 blob {blob}\tuso.json\0").stdout.strip()
-        commit = run(["git", "commit-tree", tree, "-m", "Uso de la suscripción de Claude (lo actualiza el agente)"],
-                     cwd=d).stdout.strip()
-        git(d, "push", "-q", "--force", "origin", f"{commit}:refs/heads/{cfg['usage_branch']}", timeout=120)
-        USAGE_STATE["published"] = time.time()
-    except Exception as e:
-        log(f"No he podido publicar el uso de Claude: {e}")
+    with LIVE["lock"]:
+        LIVE["limits"] = {k: limits[k] for k in ("five_hour", "seven_day") if isinstance(limits.get(k), dict)}
+        LIVE["limits_at"] = now_iso()
+    publish_live(cfg, force=True)
+    USAGE_STATE["published"] = time.time()
 
 
 def refresh_usage(cfg):
@@ -982,7 +1129,7 @@ def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, q
 
     def changes(text):
         ch = {"agent": "esperando", "agent_session": session, "agent_branch": branch, "agent_model": model,
-              "agent_notes": notes, "agent_request": None, "updated": today(), **usage_fields(text, tid, use)}
+              "agent_notes": notes, "agent_request": None, "agent_stop": None, "updated": today(), **usage_fields(text, tid, use)}
         ch.update(subtasks_change(text, tid, plan, questions))
         return ch
     commit_board(d, default, tid, changes, f"Agente: {tid} espera respuesta")
@@ -1022,10 +1169,10 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
     notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:4000]
 
     def changes(text):
-        keep = bool(pr)   # con pull request se pueden pedir cambios: guardo dónde seguir
+        keep = bool(pr) or not ok   # para pedir cambios o reintentar donde se quedó
         ch = {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": notes,
               "agent_session": session if keep else None, "agent_branch": branch if keep else None,
-              "agent_request": None, "updated": today(), **usage_fields(text, tid, use)}
+              "agent_request": None, "agent_stop": None, "updated": today(), **usage_fields(text, tid, use)}
         if model:
             ch["agent_model"] = model
         ch.update(subtasks_change(text, tid, subs))
@@ -1037,8 +1184,9 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
         log(f"{repo} {tid}: no he podido guardar el informe completo ({e}); guardo lo esencial")
         commit_board(d, default, tid,
                      lambda text: {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr,
-                                   "agent_session": session if pr else None, "agent_branch": branch if pr else None,
-                                   "agent_request": None, "updated": today(), **usage_fields(text, tid, use),
+                                   "agent_session": session if pr or not ok else None,
+                                   "agent_branch": branch if pr or not ok else None,
+                                   "agent_request": None, "agent_stop": None, "updated": today(), **usage_fields(text, tid, use),
                                    "agent_notes": f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. No he "
                                                   "podido guardar aquí el informe completo: está en el pull request."},
                      f"Agente: {tid} a revisión")
@@ -1056,8 +1204,11 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
     resuming = bool(session) or bool(request and work_branch)
     verb = "aplica los cambios que pediste en" if request else ("retoma" if resuming else "empieza")
     log(f"{repo} {tid}: {verb} «{title}» (rama base {base})")
-    commit_board(d, default, tid, {"agent": "trabajando", "updated": today()},
+    commit_board(d, default, tid, {"agent": "trabajando", "agent_stop": None, "updated": today()},
                  f"Agente: {'cambios pedidos en' if request else ('retomo' if resuming else 'empiezo')} {tid}")
+    CURRENT.task = (repo, default, tid)
+    live_start(repo, tid, title, "cambios pedidos" if request else ("implementación" if resuming else "análisis"))
+    publish_live(cfg, force=True)
     notify(cfg, f"{tid} · el PC {'aplica tus cambios' if request else ('retoma la tarea' if resuming else 'ha empezado')}",
            f"{repo.split('/')[1]}: {title}" + (f"\n\n«{request[:300]}»" if request else ""), kind="inicio", task=(repo, tid))
     use = new_usage()
@@ -1074,7 +1225,8 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             add_usage(use, r)
             if not r["ok"]:
                 return finish(cfg, repo, d, default, base, branch, tid, title, False,
-                              "Falló el análisis de la tarea: " + r["text"], [], use, plan_model)
+                              ("La has parado desde el tablero durante el análisis." if r.get("stopped")
+                               else "Falló el análisis de la tarea: " + r["text"]), [], use, plan_model, r["session"])
             data, plan_text = extract_json(r["text"])
             subs, questions = clean_subtasks(data.get("subtareas")), clean_questions(data.get("preguntas"))
             model = manual or pick_model(cfg, data.get("modelo"), cfg["models"]["default"])
@@ -1088,6 +1240,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                          lambda text: {**subtasks_change(text, tid, subs), **({"agent_model": model} if model else {})},
                          f"Agente: plan de {tid}")
             session, prompt = r["session"], IMPLEMENT
+            live_set(repo, tid, fase="implementación")
         else:
             model = manual or pick_model(cfg, fields.get("agent_model"), cfg["models"]["default"])
             if request and session:
@@ -1126,7 +1279,8 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         try:
             commit_board(d, default, tid,
                          lambda text: {"status": "revision", "agent": "error", "agent_session": session,
-                                       "agent_branch": branch, "updated": today(), **usage_fields(text, tid, use),
+                                       "agent_branch": branch, "agent_stop": None, "updated": today(),
+                                       **usage_fields(text, tid, use),
                                        "agent_notes": failure},
                          f"Agente: {tid} falló")
         except Exception as e2:
@@ -1134,12 +1288,17 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         notify(cfg, f"{tid} · el agente falló", f"{repo.split('/')[1]}: {title}\n\n{e}", kind="error",
                task=(repo, tid))
     finally:
+        CURRENT.task = None
+        live_end(repo, tid)
+        publish_live(cfg, force=True)
         git(d, "checkout", "-q", "-f", default, check=False)
 
 
-def scan(cfg, wanted):
+def scan(cfg, wanted, skip=()):
     """Primera tarea con `agent: <wanted>`: (repo, dir, rama, id, bloque, título, campos del agente) o None."""
     for repo in cfg["repos"]:
+        if repo in skip:
+            continue
         try:
             d = ensure_clone(cfg, repo)
             git(d, "fetch", "-q", "origin", timeout=120)
@@ -1372,28 +1531,48 @@ def main():
     recover(cfg)
     if "--una-vez" not in sys.argv:
         ensure_model_guides(cfg)
-    last_update = 0
-    while True:
-        if cfg.get("self_update") and time.time() - last_update > 600 and "--una-vez" not in sys.argv:
-            last_update = time.time()
-            self_update()
-        hit = None
+    if "--una-vez" in sys.argv:
         try:
             hit = scan(cfg, "cola")
             if hit:
                 process(cfg, *hit)
         except Exception as e:
             log(f"Error inesperado: {e}\n{traceback.format_exc()}")
-        if "--una-vez" in sys.argv:
-            return
+        return
+    threading.Thread(target=live_publisher, args=(cfg,), daemon=True).start()
+    publish_live(cfg, force=True)   # al arrancar no hay nada en marcha: que el tablero no muestre tareas fantasma
+    last_update, running = 0, {}    # running: repo -> hilo con su tarea
+
+    def work(*hit):
+        try:
+            process(cfg, *hit)
+        except Exception as e:
+            log(f"Error inesperado: {e}\n{traceback.format_exc()}")
+    while True:
+        for repo in [r for r, t in running.items() if not t.is_alive()]:
+            running.pop(repo)
+        # Actualizarse reinicia el agente: solo cuando no hay ninguna tarea en marcha.
+        if cfg.get("self_update") and not running and time.time() - last_update > 600:
+            last_update = time.time()
+            self_update()
+        hit = None
+        if len(running) < max(1, int(cfg.get("max_parallel") or 1)):
+            try:
+                hit = scan(cfg, "cola", skip=set(running))
+            except Exception as e:
+                log(f"Error inesperado: {e}\n{traceback.format_exc()}")
+            if hit:
+                t = threading.Thread(target=work, args=hit, daemon=True)
+                running[hit[0]] = t
+                t.start()
+                continue
         mins = int(cfg.get("usage_refresh_minutes") or 0)
-        if not hit and mins and time.time() - USAGE_STATE["published"] > mins * 60:
+        if not running and mins and time.time() - USAGE_STATE["published"] > mins * 60:
             try:
                 refresh_usage(cfg)
             except Exception as e:
                 log(f"No he podido consultar el uso de Claude: {e}")
-        if not hit:
-            time.sleep(int(cfg["interval_seconds"]))
+        time.sleep(int(cfg["interval_seconds"]))
 
 
 CRASH_MARK = os.path.join(os.path.dirname(CONFIG_PATH), ".ultimo-aviso-de-caida")

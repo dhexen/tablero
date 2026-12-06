@@ -40,7 +40,9 @@ Para no gastar tokens de más, cada fase usa el modelo justo:
 - Carpetas locales que algún repo usa con una ruta relativa (p. ej. `../rpg-books`): añádelas en `links` de la configuración, `{"rpg-books": "~/Documentos/proyecto/rol/rpg-books"}`, y el agente crea el enlace junto a sus copias de los repos al arrancar.
 - Pedir cambios: en una tarea en revisión con pull request, la ficha del tablero tiene «Pedir cambios al PC». El agente sigue en la misma rama y conversación de Claude, y actualiza el mismo pull request.
 - Coste y uso: cada tarea acumula `agent_cost` (USD aproximados, precio de API) y `agent_tokens`; el tablero los suma por proyecto y en total. El informe y el aviso de cada tarea dicen los tokens gastados y el uso restante de la suscripción (5 h y semanal), que Claude Code da en su salida `stream-json`. Ese uso también se publica en `uso.json` de la rama `uso` del repo del tablero (un solo commit que se reescribe) tras cada ejecución y, sin tareas, cada hora con una consulta mínima a Haiku (`usage_refresh_minutes`, 0 para desactivarla); el tablero lo enseña siempre arriba.
-- Se actualiza solo: cada 10 minutos hace `git pull` de este repo y se reinicia si hay versión nueva.
+- Varias a la vez: hasta `max_parallel` tareas (2 por defecto), de repos distintos. En el tablero se ve qué hace cada una (fase y últimas acciones de Claude, vía `estado.json` en la rama `uso`) y se puede parar con «Parar la tarea» (`agent_stop`).
+- Órdenes colgadas: Claude trabaja sin los alias de tu shell (`CLAUDE_ENV_FILE` con `unalias -a`), y si da su resultado pero el proceso no se cierra en un minuto, el agente lo cierra con todo lo que lanzó.
+- Se actualiza solo: cada 10 minutos (solo cuando no hay ninguna tarea en marcha) hace `git pull` de este repo y se reinicia si hay versión nueva.
 
 ## Seguridad
 
