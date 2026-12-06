@@ -85,6 +85,7 @@ tasks:
     why: "Petición del usuario desde el móvil («mejoras»): ver el plan antes de que empiece y poder contestar las dudas de Claude sin estar delante del PC."
     status: revision
     area: agente
+    notes: "Probado en local (Claude simulado y navegador simulado) y en el PC Linux con la tapa bajada y sin sesión: test T-002 preguntó el idioma, se respondió desde el móvil, retomó la misma sesión y abrió el PR #2 solo con SALUDO.md."
     updated: 2026-12-06
     subtasks:
       - title: Averiguar por qué el agente no recogió la tarea tras reiniciar el PC
