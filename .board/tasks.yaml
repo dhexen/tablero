@@ -83,7 +83,7 @@ tasks:
     title: El agente analiza la tarea, la divide en subtareas y pregunta desde el tablero
     description: "Antes de implementar, el agente analiza la petición y escribe las subtareas en la tarea. Si necesita decidir algo, deja preguntas «Decidir: …» con opciones, marca la tarea como esperando respuesta y avisa por ntfy; se responden desde la ficha del tablero y el agente retoma la misma sesión de Claude."
     why: "Petición del usuario desde el móvil («mejoras»): ver el plan antes de que empiece y poder contestar las dudas de Claude sin estar delante del PC."
-    status: revision
+    status: hecho
     area: agente
     notes: "Probado en local (Claude simulado y navegador simulado) y en el PC Linux con la tapa bajada y sin sesión: test T-002 preguntó el idioma, se respondió desde el móvil, retomó la misma sesión y abrió el PR #2 solo con SALUDO.md."
     updated: 2026-12-06
