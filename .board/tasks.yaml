@@ -111,7 +111,7 @@ tasks:
     description: "Me gustaría que en todos los proyectos se elija el modelo correcto para hacer cada tarea para no gastar tokens innecesarios."
     status: en_curso
     updated: 2026-12-06
-    agent: cola
+    agent: trabajando
     agent_session: "7bc1e0d3-a445-4898-beb2-0accd15a3b01"
     agent_branch: agente/t-008-diferentes-modelos
     agent_notes: "06/12 05:47 · Necesito que decidas esto para seguir. Plan: el agente ya trabaja en todos los repos, así que el modelo se elige ahí, por fases:\n\n- **Análisis** con un modelo barato configurable (`models.plan` en la config del agente, por defecto Sonnet). Además de las subtareas, devuelve en el JSON un campo `\"modelo\"` (haiku, sonnet u opus) según lo difícil que sea la tarea.\n- **Implementación** con el modelo que proponga el análisis. Se le pasa a `claude --model …`, también al retomar con `--resume`. El modelo se guarda en la tarea (`agent_model`) para que se mantenga tras una pregunta y se vea en la tarjeta. Si la tarea trae un campo `model` puesto a mano, ese manda.\n- **Subagentes**: en el prompt de implementación se le pide usar subagentes con Haiku para búsquedas y tareas mecánicas.\n- **Tablero**: un selector opcional de modelo (Automático, Haiku, Sonnet, Opus) en la ficha y en «Nueva tarea». La tarjeta muestra el modelo usado y el informe incluye el modelo y el coste.\n- **Documentación**: README y config de ejemplo.\n\nSolo tengo una duda de alcance: si «todos los proyectos» incluye también las sesiones que abres tú a mano en cada repo."
