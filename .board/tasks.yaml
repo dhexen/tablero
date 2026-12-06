@@ -168,6 +168,18 @@ tasks:
     status: en_curso
     updated: 2026-12-06
     agent: trabajando
+    agent_model: sonnet
+    subtasks:
+      - title: "Formulario «Añadir proyecto» en el tablero"
+        status: pendiente
+      - title: "Crear repo en GitHub vía API con manejo de permisos"
+        status: pendiente
+      - title: "Inicializar tasks.yaml y CLAUDE.md en el repo nuevo"
+        status: pendiente
+      - title: "Añadir el repo a la configuración y recargar el tablero"
+        status: pendiente
+      - title: "Documentar el requisito de token en README y ayuda"
+        status: pendiente
   - id: T-010
     title: "Mejoras"
     description: "Quiero que el menu de arriba se quede fijo aunque se haga scroll.\nProyectos y el box de buscar se tienen que ver siempre"
