@@ -50,7 +50,24 @@ DEFAULTS = {
     # implementar («modelo» en su JSON); un campo `model` en la tarea, puesto desde el tablero, manda sobre eso.
     "models": {"plan": "sonnet", "default": "sonnet", "allowed": ["haiku", "sonnet", "opus"]},
     "model_guide": True,         # mantiene la pauta de modelos en el CLAUDE.md de cada repo (rama por defecto)
+    # Seguridad: Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente) y con
+    # estas órdenes bloqueadas aunque vaya con --dangerously-skip-permissions. "claude_github": true se las devuelve.
+    "claude_github": False,
+    "claude_deny": [
+        "Bash(git push:*)", "Bash(git remote:*)", "Bash(git credential:*)", "Bash(git config --global:*)",
+        "Bash(gh:*)", "Bash(sudo:*)", "Bash(su:*)",
+        "Bash(rm -rf /:*)", "Bash(rm -rf ~:*)", "Bash(rm -rf $HOME:*)", "Bash(rm -rf ..:*)",
+        "Bash(systemctl:*)", "Bash(crontab:*)",
+        "Read(~/.config/tablero-agente/**)", "Read(~/.config/gh/**)", "Read(~/.git-credentials)",
+        "Read(~/.ssh/**)", "Read(~/.gnupg/**)", "Read(~/.local/share/keyrings/**)",
+        "Edit(~/.config/**)", "Edit(~/.ssh/**)", "Edit(~/.bashrc)", "Edit(~/.profile)", "Edit(~/.gitconfig)",
+    ],
+    "ntfy_token": "",            # opcional: token de acceso de ntfy (mejor como NTFY_TOKEN=… en secretos)
 }
+
+# Variables con credenciales de GitHub que no hereda Claude.
+GITHUB_SECRETS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GIT_ASKPASS",
+                  "SSH_AUTH_SOCK")
 
 
 def log(msg):
@@ -91,6 +108,33 @@ def secrets_env():
     except FileNotFoundError:
         pass
     return env
+
+
+def claude_env(cfg):
+    """Entorno para Claude: los secretos que necesita (CLAUDE_CODE_OAUTH_TOKEN…) pero sin acceso a GitHub.
+    gh ve una configuración vacía (sin sesión) y git no tiene ayudante de credenciales ni puede preguntar, así
+    que Claude puede hacer commits en local pero no push, ni borrar ramas o repos. Es un cinturón, no una jaula:
+    Claude corre con tu usuario; el muro de verdad es el token limitado y la protección de ramas (README)."""
+    env = secrets_env()
+    if cfg.get("claude_github"):
+        return env
+    for k in GITHUB_SECRETS + ("NTFY_TOKEN",):
+        env.pop(k, None)
+    empty = os.path.join(cfg["workdir"], ".sin-credenciales")
+    os.makedirs(os.path.join(empty, "gh"), exist_ok=True)
+    extra = {"credential.helper": "", "credential.https://github.com.helper": "", "core.sshCommand": "false",
+             "url.https://github.com/.insteadOf": "git@github.com:"}
+    n = int(env.get("GIT_CONFIG_COUNT") or 0)
+    for i, (k, v) in enumerate(extra.items(), n):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
+    env.update({"GIT_CONFIG_COUNT": str(n + len(extra)), "GIT_TERMINAL_PROMPT": "0",
+                "GH_CONFIG_DIR": os.path.join(empty, "gh"), "GH_PROMPT_DISABLED": "1"})
+    return env
+
+
+def claude_settings_args(cfg):
+    deny = [str(r) for r in cfg.get("claude_deny") or []]
+    return ["--settings", json.dumps({"permissions": {"deny": deny}})] if deny else []
 
 
 def run(args, cwd=None, check=True, timeout=600, input=None, env=None):
@@ -520,13 +564,14 @@ def open_vscode(cfg, d):
 
 def run_claude(cfg, d, prompt, session=None, model=None):
     """Lanza Claude Code sin supervisión. Devuelve {ok, text, session, cost}."""
-    args = [cfg["claude"], "-p", prompt, "--output-format", "json", *cfg.get("claude_args", [])]
+    args = [cfg["claude"], "-p", prompt, "--output-format", "json", *cfg.get("claude_args", []),
+            *claude_settings_args(cfg)]
     if model:
         args += ["--model", model]
     if session:
         args += ["--resume", session]
     try:
-        p = run(args, cwd=d, check=False, timeout=int(cfg["timeout_minutes"]) * 60, env=secrets_env())
+        p = run(args, cwd=d, check=False, timeout=int(cfg["timeout_minutes"]) * 60, env=claude_env(cfg))
     except subprocess.TimeoutExpired:
         return {"ok": False, "text": f"Claude no terminó en {cfg['timeout_minutes']} minutos y lo he parado.",
                 "session": session, "cost": 0.0}
@@ -564,6 +609,26 @@ def create_pr(cfg, repo, d, base, branch, title, body):
 BOARD_URL = "https://dhexen.github.io/tablero/"
 
 
+def ntfy_token(cfg):
+    return str(cfg.get("ntfy_token") or os.environ.get("NTFY_TOKEN") or "").strip()
+
+
+def ntfy_topic_check(cfg):
+    """(bien, mensaje) sobre el tema de ntfy: en ntfy.sh cualquiera que lo adivine puede leer los avisos
+    y mandarte otros falsos, salvo que el tema esté reservado y se use token."""
+    topic = str(cfg.get("ntfy_topic") or "")
+    if not topic:
+        return True, "Sin aviso por ntfy (ntfy_topic vacío)"
+    if ntfy_token(cfg):
+        return True, "ntfy con token de acceso"
+    kinds = sum(bool(re.search(p, topic)) for p in (r"[a-z]", r"[A-Z]", r"[0-9]"))
+    if len(topic) < 20 or kinds < 2:
+        return False, (f"El tema de ntfy «{topic[:3]}…» es corto o adivinable: cualquiera que lo acierte lee tus "
+                       "avisos. Usa uno largo y aleatorio (p. ej. «python3 -c \"import secrets;print('tablero-'"
+                       "+secrets.token_urlsafe(18))\"») o un token (NTFY_TOKEN en secretos)")
+    return True, "Tema de ntfy largo y aleatorio (sin token)"
+
+
 def notify(cfg, title, msg, url=None, kind="ok", task=None):
     """Aviso al móvil con ntfy (https://ntfy.sh).
     kind: arranque (silencioso), inicio, ok, pregunta y error (prioridad alta). task=(repo, id) enlaza a su ficha.
@@ -581,10 +646,13 @@ def notify(cfg, title, msg, url=None, kind="ok", task=None):
     actions.append({"action": "view", "label": {"pregunta": "Responder", "error": "Ver opciones"}.get(kind, "Tablero"), "url": board})
     payload = {"topic": topic, "title": title, "message": msg[:1500], "tags": tags, "priority": priority,
                "click": url or board, "actions": actions}
+    headers = {"Content-Type": "application/json"}
+    token = ntfy_token(cfg)
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     try:
         req = urllib.request.Request(cfg.get("ntfy_server", "https://ntfy.sh").rstrip("/"),
-                                     data=json.dumps(payload).encode("utf-8"), method="POST",
-                                     headers={"Content-Type": "application/json"})
+                                     data=json.dumps(payload).encode("utf-8"), method="POST", headers=headers)
         urllib.request.urlopen(req, timeout=15)
         return True
     except Exception as e:  # el aviso no debe tumbar al agente
@@ -770,6 +838,20 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
 
 def scan(cfg, wanted):
     """Primera tarea con `agent: <wanted>`: (repo, dir, rama, id, bloque, título, campos del agente) o None."""
+    say(bool(cfg.get("claude_deny")), f"Claude con {len(cfg.get('claude_deny') or [])} órdenes bloqueadas (claude_deny)")
+    if cfg.get("claude_github"):
+        say(True, "AVISO: «claude_github» activado: Claude tiene tus credenciales de GitHub")
+    elif cfg["repos"]:
+        try:
+            d = ensure_clone(cfg, cfg["repos"][0])
+            p = run(["git", "push", "--dry-run", "-q", "origin", "HEAD:refs/heads/agente-prueba-sin-credenciales"],
+                    cwd=d, check=False, timeout=60, env=claude_env(cfg))
+            say(p.returncode != 0, "Claude no puede hacer push a GitHub (trabaja sin credenciales)" if p.returncode
+                else "Claude PUEDE hacer push a GitHub: revisa credential.helper o las claves SSH")
+        except Exception as e:
+            say(False, f"No he podido comprobar que Claude va sin credenciales: {e}")
+    topic_ok, topic_msg = ntfy_topic_check(cfg)
+    say(topic_ok, topic_msg)
     for repo in cfg["repos"]:
         try:
             d = ensure_clone(cfg, repo)
@@ -831,6 +913,20 @@ def ensure_model_guides(cfg):
     """Deja la pauta de modelos en el CLAUDE.md de la rama por defecto de cada repo (commit y push si cambia)."""
     if not cfg.get("model_guide"):
         return
+    say(bool(cfg.get("claude_deny")), f"Claude con {len(cfg.get('claude_deny') or [])} órdenes bloqueadas (claude_deny)")
+    if cfg.get("claude_github"):
+        say(True, "AVISO: «claude_github» activado: Claude tiene tus credenciales de GitHub")
+    elif cfg["repos"]:
+        try:
+            d = ensure_clone(cfg, cfg["repos"][0])
+            p = run(["git", "push", "--dry-run", "-q", "origin", "HEAD:refs/heads/agente-prueba-sin-credenciales"],
+                    cwd=d, check=False, timeout=60, env=claude_env(cfg))
+            say(p.returncode != 0, "Claude no puede hacer push a GitHub (trabaja sin credenciales)" if p.returncode
+                else "Claude PUEDE hacer push a GitHub: revisa credential.helper o las claves SSH")
+        except Exception as e:
+            say(False, f"No he podido comprobar que Claude va sin credenciales: {e}")
+    topic_ok, topic_msg = ntfy_topic_check(cfg)
+    say(topic_ok, topic_msg)
     for repo in cfg["repos"]:
         try:
             d = ensure_clone(cfg, repo)
@@ -923,8 +1019,8 @@ def check(cfg):
         f"Falta GH_TOKEN en {SECRETS_PATH}: tras reiniciar sin iniciar sesión, git no podrá acceder a GitHub")
     if shutil.which(cfg["claude"]):
         try:
-            p = run([cfg["claude"], "-p", "Responde solo: OK", "--output-format", "json"], check=False, timeout=180,
-                    env=secrets_env(), cwd=os.path.expanduser("~"))
+            p = run([cfg["claude"], "-p", "Responde solo: OK", "--output-format", "json", *claude_settings_args(cfg)],
+                    check=False, timeout=180, env=claude_env(cfg), cwd=os.path.expanduser("~"))
             try:
                 data = json.loads(p.stdout.strip())
             except ValueError:
@@ -936,8 +1032,23 @@ def check(cfg):
         except subprocess.TimeoutExpired:
             say(False, "Claude no respondió en 3 minutos")
     if shutil.which("gh"):
-        p = run(["gh", "auth", "status"], check=False)
-        say(p.returncode == 0, "gh tiene sesión iniciada" if p.returncode == 0 else "gh sin sesión: ejecuta «gh auth login»")
+        p = run(["gh", "api", "user", "--jq", ".login"], check=False, timeout=60)
+        say(p.returncode == 0, f"gh accede a GitHub como {p.stdout.strip()}" if p.returncode == 0 else
+            "gh no accede a GitHub: revisa GH_TOKEN en secretos o ejecuta «gh auth login»")
+    say(bool(cfg.get("claude_deny")), f"Claude con {len(cfg.get('claude_deny') or [])} órdenes bloqueadas (claude_deny)")
+    if cfg.get("claude_github"):
+        say(True, "AVISO: «claude_github» activado: Claude tiene tus credenciales de GitHub")
+    elif cfg["repos"]:
+        try:
+            d = ensure_clone(cfg, cfg["repos"][0])
+            p = run(["git", "push", "--dry-run", "-q", "origin", "HEAD:refs/heads/agente-prueba-sin-credenciales"],
+                    cwd=d, check=False, timeout=60, env=claude_env(cfg))
+            say(p.returncode != 0, "Claude no puede hacer push a GitHub (trabaja sin credenciales)" if p.returncode
+                else "Claude PUEDE hacer push a GitHub: revisa credential.helper o las claves SSH")
+        except Exception as e:
+            say(False, f"No he podido comprobar que Claude va sin credenciales: {e}")
+    topic_ok, topic_msg = ntfy_topic_check(cfg)
+    say(topic_ok, topic_msg)
     for repo in cfg["repos"]:
         try:
             d = ensure_clone(cfg, repo)
@@ -970,6 +1081,11 @@ def main():
         sys.exit(0 if check(cfg) else 1)
     os.makedirs(cfg["workdir"], exist_ok=True)
     log(f"Agente del tablero en marcha: {len(cfg['repos'])} repos, cada {cfg['interval_seconds']} s")
+    topic_ok, topic_msg = ntfy_topic_check(cfg)
+    if not topic_ok:
+        log("Aviso de seguridad: " + topic_msg)
+    if cfg.get("claude_github"):
+        log("Aviso de seguridad: «claude_github» activado, Claude trabaja con tus credenciales de GitHub.")
     if "--una-vez" not in sys.argv:
         startup_report(cfg)
     recover(cfg)
