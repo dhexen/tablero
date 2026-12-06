@@ -522,7 +522,11 @@ Tarea {tid} del tablero, tal como está ahora en .board/tasks.yaml:
 Reglas de esta sesión (mandan sobre lo que diga la sección «Tablero de tareas» del CLAUDE.md):
 - No edites .board/tasks.yaml ni cambies de rama: la tarea y sus subtareas las actualiza el agente.
 - No hagas push ni abras pull requests: lo hace el agente.
-- Las subtareas «Decidir: …» con `answer` son decisiones que ya he tomado: síguelas."""
+- Las subtareas «Decidir: …» con `answer` son decisiones que ya he tomado: síguelas.
+- Trabaja con la misma autonomía que en una sesión interactiva de Visual Studio Code: tienes todas las herramientas
+  (shell, web, subagentes). Si la tarea implica buscar información, descargar o consultar fuentes, ejecutar el
+  proyecto, escribir y lanzar tests o comprobar el resultado, hazlo tú sin pedir permiso. Si te ofreces a hacer
+  algo útil que entra en la tarea, hazlo. Las preguntas solo para decisiones que de verdad no puedes tomar."""
 
 PLAN = RULES + """
 
@@ -547,7 +551,11 @@ IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el
 - Haz commits en esta rama a medida que avances, con mensajes claros en español.
 - Para no gastar de más: si delegas en subagentes, usa model "haiku" para buscar, explorar o leer código y para
   tareas mecánicas; no lances subagentes para lo que resuelves con pocas llamadas.
-- Si el proyecto tiene tests o build, ejecútalos antes de acabar y arregla lo que rompas.
+- Si el proyecto tiene tests o build, ejecútalos antes de acabar y arregla lo que rompas; si no los hay y la
+  tarea los justifica, escribe los que hagan falta. Comprueba el resultado real (ejecútalo, mira la salida), no
+  des por bueno algo que no has visto funcionar.
+- Haz la tarea completa, con todos los pasos que implique (buscar, escribir, probar, documentar): no te quedes en
+  una versión mínima. Cuanto más se complique, más importante es dejar el informe claro de lo que queda.
 - Si te bloquea una decisión que solo puedo tomar yo, deja hecho y con commit lo que puedas y termina con:
   ```json
   {"preguntas": [{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}]}
@@ -1016,6 +1024,26 @@ def add_usage(use, r):
         use["limits"] = r["limits"]
 
 
+HISTORY_SEP = "\n\n---\n\n"
+HISTORY_MAX = 12000
+
+
+def with_history(text, tid, entry):
+    """Añade `entry` al final de agent_notes en vez de sustituirlo: así la ficha enseña la charla entera de la tarea
+    (informes anteriores y lo que has pedido). Si hay agent_request pendiente, va antes como mensaje tuyo.
+    Las entradas se separan con una línea `---`; las tuyas empiezan por «Tú · ». Se recortan las más antiguas."""
+    lines, blk = task_in(text, tid)
+    old = get_field(lines, blk, "agent_notes") or ""
+    req = (get_field(lines, blk, "agent_request") or "").strip()
+    parts = [x for x in old.split(HISTORY_SEP) if x.strip()]
+    if req:
+        parts.append(f"Tú · {datetime.datetime.now().strftime('%d/%m %H:%M')}\n{req[:1500]}")
+    parts.append(entry)
+    while len(parts) > 1 and len(HISTORY_SEP.join(parts)) > HISTORY_MAX:
+        parts.pop(0)
+    return HISTORY_SEP.join(parts)[-HISTORY_MAX:]
+
+
 def usage_fields(text, tid, use):
     """agent_cost y agent_tokens de la tarea, acumulados de todas sus ejecuciones (para los totales del tablero)."""
     if not use["cost"] and not use["tokens"]:
@@ -1029,8 +1057,8 @@ def usage_fields(text, tid, use):
             return 0.0
     prev = num("agent_cost")
     if get_field(lines, blk, "agent_cost") is None:   # tarea de antes de llevar la cuenta: el coste de su informe
-        m = re.search(r"coste aproximado: ([\d.]+) USD", get_field(lines, blk, "agent_notes") or "")
-        prev = float(m.group(1)) if m else 0.0
+        m = re.findall(r"coste aproximado: ([\d.]+) USD", get_field(lines, blk, "agent_notes") or "")
+        prev = sum(float(x) for x in m)
     return {"agent_cost": round(prev + use["cost"], 4), "agent_tokens": int(num("agent_tokens")) + int(use["tokens"])}
 
 
@@ -1194,7 +1222,8 @@ def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, q
 
     def changes(text):
         ch = {"agent": "esperando", "agent_session": session, "agent_branch": branch, "agent_model": model,
-              "agent_notes": notes, "agent_request": None, "agent_stop": None, "updated": today(), **usage_fields(text, tid, use)}
+              "agent_notes": with_history(text, tid, notes), "agent_request": None, "agent_stop": None, "updated": today(),
+              **usage_fields(text, tid, use)}
         ch.update(subtasks_change(text, tid, plan, questions))
         return ch
     commit_board(d, default, tid, changes, f"Agente: {tid} espera respuesta")
@@ -1244,7 +1273,7 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
 
     def changes(text):
         keep = bool(pr) or not ok   # para pedir cambios o reintentar donde se quedó
-        ch = {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": notes,
+        ch = {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": with_history(text, tid, notes),
               "agent_session": session if keep else None, "agent_branch": branch if keep else None,
               "agent_request": None, "agent_stop": None, "updated": today(), **usage_fields(text, tid, use)}
         if model:
@@ -1261,8 +1290,8 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
                                    "agent_session": session if pr or not ok else None,
                                    "agent_branch": branch if pr or not ok else None,
                                    "agent_request": None, "agent_stop": None, "updated": today(), **usage_fields(text, tid, use),
-                                   "agent_notes": f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. No he "
-                                                  "podido guardar aquí el informe completo: está en el pull request."},
+                                   "agent_notes": with_history(text, tid, f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. No he "
+                                                  "podido guardar aquí el informe completo: está en el pull request.")},
                      f"Agente: {tid} a revisión")
     notify(cfg, f"{tid} · {'lista para revisar' if ok else 'terminó con problemas'}",
            f"{repo.split('/')[1]}: {title}\n\n{gist}" + (f"\n\n{summary}" if summary else ""), pr,
@@ -1353,9 +1382,9 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         try:
             commit_board(d, default, tid,
                          lambda text: {"status": "revision", "agent": "error", "agent_session": session,
-                                       "agent_branch": branch, "agent_stop": None, "updated": today(),
+                                       "agent_branch": branch, "agent_stop": None, "agent_request": None, "updated": today(),
                                        **usage_fields(text, tid, use),
-                                       "agent_notes": failure},
+                                       "agent_notes": with_history(text, tid, f"{datetime.datetime.now().strftime('%d/%m %H:%M')} · {failure}")},
                          f"Agente: {tid} falló")
         except Exception as e2:
             log(f"Tampoco he podido marcar el error en el tablero: {e2}")
