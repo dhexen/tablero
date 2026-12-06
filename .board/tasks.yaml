@@ -165,8 +165,9 @@ tasks:
     title: "Añadir proyecto"
     description: "Me gustaria añadir una nueva funcionalidad que sea \"añadir proyecto\", con esto quiero que se añada un nuevo proyecto en github y que el token cogiera ese proyecto para poder mostrarlo aqui en este tablero. Eso sería posible?"
     why: "Si estoy fuera y se me ocurre alguna idea nueva de un proyecto, poder generar el proyecto y empezar a trabajar en el"
-    status: pendiente
+    status: en_curso
     updated: 2026-12-06
+    agent: cola
   - id: T-010
     title: "Mejoras"
     description: "Quiero que el menu de arriba se quede fijo aunque se haga scroll.\nProyectos y el box de buscar se tienen que ver siempre"
