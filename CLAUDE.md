@@ -27,6 +27,14 @@ El estado del proyecto vive en `.board/tasks.yaml`. Es la única fuente de verda
 - El agente edita `tasks.yaml` como texto, igual que el tablero: mantén cada tarea empezando por `- id:`, los campos con la sangría habitual y cada campo de una subtarea en una sola línea.
 - El agente se actualiza solo con `git pull` de este repo: un push que cambie `agente/` llega al PC en unos 10 minutos.
 
+<!-- notas del agente: inicio (las mantiene el agente del tablero) -->
+## Notas del agente
+
+Lo aprendido en tareas anteriores de este repo (lo apunta el agente del tablero al acabar cada tarea; si algo está mal, bórralo sin más).
+
+- index.html carga js-yaml desde CDN y no hay node_modules: para probar el JS solo se puede hacer `node --check` sobre el script extraído, y para el YAML usar python3 con yaml.
+<!-- notas del agente: fin -->
+
 <!-- modelos: inicio (lo mantiene el agente del tablero) -->
 ## Modelos: el más barato que haga bien cada cosa
 
