@@ -76,6 +76,10 @@ DEFAULTS = {
     "usage_refresh_minutes": 60,
     # Tareas a la vez, siempre de repos distintos (del mismo repo, de una en una para que no se pisen).
     "max_parallel": 2,
+    # Cada 10 min busca repos de los mismos dueños con .board/tasks.yaml que no estén en «repos» (p. ej. los creados
+    # con «Añadir proyecto» en el tablero) y los añade; se guardan en repos-descubiertos.json. «ignore_repos» los excluye.
+    "discover_repos": True,
+    "ignore_repos": [],
     # Lo que Claude aprende en una tarea (cómo se prueba, rarezas del entorno…) se apunta en el CLAUDE.md de la rama
     # base del repo, en una sección «Notas del agente», para que las tareas siguientes empiecen sabiéndolo.
     "learn": True,
@@ -104,7 +108,57 @@ def load_config():
         sys.exit(f"No existe {CONFIG_PATH}. Ejecuta install.sh o copia config.ejemplo.json ahí.")
     cfg["workdir"] = os.path.expanduser(cfg["workdir"])
     cfg["models"] = {**DEFAULTS["models"], **(cfg.get("models") or {})}
+    cfg["repos"] = list(cfg["repos"])
+    for r in load_discovered():
+        if r not in cfg["repos"] and r not in (cfg.get("ignore_repos") or []):
+            cfg["repos"].append(r)
     return cfg
+
+
+DISCOVERED_PATH = os.path.join(os.path.dirname(CONFIG_PATH), "repos-descubiertos.json")
+DISCOVERY = {"negative": {}, "last": 0.0}   # repo -> cuándo vi que no tiene tablero
+
+
+def load_discovered():
+    try:
+        with open(DISCOVERED_PATH, encoding="utf-8") as f:
+            return [str(r) for r in json.load(f)]
+    except (OSError, ValueError):
+        return []
+
+
+def discover_repos(cfg):
+    """Repos de los mismos dueños con .board/tasks.yaml que no están en la lista: los añade y los recuerda."""
+    if not cfg.get("discover_repos") or not shutil.which("gh") or not cfg["repos"]:
+        return []
+    found = []
+    for owner in sorted({r.split("/")[0] for r in cfg["repos"]}):
+        p = run(["gh", "repo", "list", owner, "--limit", "500", "--no-archived", "--json", "nameWithOwner"],
+                check=False, timeout=120)
+        if p.returncode != 0:
+            log(f"No he podido listar los repos de {owner}: {(p.stderr or p.stdout).strip()[-300:]}")
+            continue
+        for r in json.loads(p.stdout or "[]"):
+            name = r.get("nameWithOwner")
+            if not name or name in cfg["repos"] or name in (cfg.get("ignore_repos") or []):
+                continue
+            if time.time() - DISCOVERY["negative"].get(name, 0) < 6 * 3600:   # sin tablero: no lo miro cada vez
+                continue
+            q = run(["gh", "api", f"repos/{name}/contents/{BOARD}", "--silent"], check=False, timeout=60)
+            if q.returncode == 0:
+                found.append(name)
+            else:
+                DISCOVERY["negative"][name] = time.time()
+    if found:
+        cfg["repos"].extend(found)
+        known = load_discovered()
+        try:
+            with open(DISCOVERED_PATH, "w", encoding="utf-8") as f:
+                json.dump(sorted(set(known + found)), f, ensure_ascii=False, indent=1)
+        except OSError as e:
+            log(f"No he podido guardar los repos descubiertos: {e}")
+        log(f"Repos nuevos con tablero: {', '.join(found)}; los añado.")
+    return found
 
 
 def pick_model(cfg, *wanted):
@@ -1635,6 +1689,14 @@ def main():
     while True:
         for repo in [r for r, t in running.items() if not t.is_alive()]:
             running.pop(repo)
+        if time.time() - DISCOVERY["last"] > 600:
+            DISCOVERY["last"] = time.time()
+            try:
+                new = discover_repos(cfg)
+                if new:
+                    ensure_model_guides({**cfg, "repos": new})
+            except Exception as e:
+                log(f"No he podido buscar repos nuevos: {e}")
         # Actualizarse reinicia el agente: solo cuando no hay ninguna tarea en marcha.
         if cfg.get("self_update") and not running and time.time() - last_update > 600:
             last_update = time.time()
