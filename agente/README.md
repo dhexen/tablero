@@ -44,7 +44,7 @@ Para no gastar tokens de más, cada fase usa el modelo justo:
 - Varias a la vez: hasta `max_parallel` tareas (2 por defecto), de repos distintos. En el tablero se ve qué hace cada una (fase y últimas acciones de Claude, vía `estado.json` en la rama `uso`) y se puede parar con «Parar la tarea» (`agent_stop`).
 - Lo aprendido: al acabar cada tarea, Claude propone notas para las siguientes (cómo se prueban las cosas, rarezas del entorno…) y el agente las apunta en «Notas del agente» del CLAUDE.md de la rama base (`learn`, máximo `max_learned_notes`). Si una nota está mal, bórrala sin más.
 - Órdenes colgadas: Claude trabaja sin los alias de tu shell (`CLAUDE_ENV_FILE` con `unalias -a`), y si da su resultado pero el proceso no se cierra en un minuto, el agente lo cierra con todo lo que lanzó.
-- Se actualiza solo: cada 10 minutos (solo cuando no hay ninguna tarea en marcha) hace `git pull` de este repo y se reinicia si hay versión nueva.
+- Se actualiza solo: cada 10 minutos hace `git pull` de este repo. Si hay versión nueva y está trabajando, deja de recoger tareas, espera a que acaben las que lleva y se reinicia; si está libre, se reinicia en el momento.
 
 ## Seguridad
 

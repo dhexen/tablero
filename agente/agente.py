@@ -1559,16 +1559,27 @@ def startup_report(cfg):
                kind="arranque")
 
 
-def self_update():
-    """Si el repo tablero tiene versión nueva del agente, la baja y sale: systemd lo vuelve a arrancar."""
+UPDATE_PENDING = {"on": False}   # versión nueva bajada: no se recogen tareas y se reinicia al acabar las que hay
+
+
+def restart_for_update():
+    log("Hay versión nueva del agente; reinicio.")
+    open(UPDATE_MARK, "w").close()
+    sys.exit(0)
+
+
+def self_update(busy=False):
+    """Si el repo tablero tiene versión nueva del agente, la baja y sale: systemd lo vuelve a arrancar.
+    Con tareas en marcha (busy) no sale: deja la actualización pendiente para cuando acaben."""
     try:
         before = git(HERE, "rev-parse", "HEAD").stdout.strip()
         git(HERE, "pull", "-q", "--ff-only", timeout=120)
         changed = git(HERE, "diff", "--name-only", before, "HEAD", "--", ".").stdout.strip()
         if changed:
-            log("Hay versión nueva del agente; reinicio.")
-            open(UPDATE_MARK, "w").close()
-            sys.exit(0)
+            if not busy:
+                restart_for_update()
+            UPDATE_PENDING["on"] = True
+            log("Hay versión nueva del agente: no recojo más tareas y reinicio al acabar las que están en marcha.")
     except (RuntimeError, subprocess.TimeoutExpired) as e:
         log(f"No he podido actualizar el agente: {e}")
 
@@ -1697,12 +1708,14 @@ def main():
                     ensure_model_guides({**cfg, "repos": new})
             except Exception as e:
                 log(f"No he podido buscar repos nuevos: {e}")
-        # Actualizarse reinicia el agente: solo cuando no hay ninguna tarea en marcha.
-        if cfg.get("self_update") and not running and time.time() - last_update > 600:
+        # Actualizarse reinicia el agente: si hay tareas en marcha, se esperan (sin recoger nuevas) y luego reinicia.
+        if UPDATE_PENDING["on"] and not running:
+            restart_for_update()
+        if cfg.get("self_update") and not UPDATE_PENDING["on"] and time.time() - last_update > 600:
             last_update = time.time()
-            self_update()
+            self_update(busy=bool(running))
         hit = None
-        if len(running) < max(1, int(cfg.get("max_parallel") or 1)):
+        if not UPDATE_PENDING["on"] and len(running) < max(1, int(cfg.get("max_parallel") or 1)):
             try:
                 hit = scan(cfg, "cola", skip=set(running))
             except Exception as e:
