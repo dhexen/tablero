@@ -165,21 +165,27 @@ tasks:
     title: "Añadir proyecto"
     description: "Me gustaria añadir una nueva funcionalidad que sea \"añadir proyecto\", con esto quiero que se añada un nuevo proyecto en github y que el token cogiera ese proyecto para poder mostrarlo aqui en este tablero. Eso sería posible?"
     why: "Si estoy fuera y se me ocurre alguna idea nueva de un proyecto, poder generar el proyecto y empezar a trabajar en el"
-    status: en_curso
+    status: revision
     updated: 2026-12-06
-    agent: trabajando
+    agent: hecho
     agent_model: sonnet
+    pr: "https://github.com/dhexen/tablero/pull/5"
+    agent_notes: "06/12 08:10 · Terminado. Ya hay un botón «+ Añadir proyecto» en el tablero que crea un repo nuevo en tu GitHub y lo añade a la lista de proyectos. Solo he comprobado que el JavaScript de `index.html` es sintácticamente válido (`node --check`). No lo he probado contra GitHub ni en el navegador.\n\n**Qué hace**\n- Abre un formulario con nombre, descripción, casilla de repo privado (marcada por defecto) y una primera tarea opcional.\n- Crea el repo con `POST /user/repos` y `auto_init`.\n- Sube un `.board/tasks.yaml` inicial, con la primera tarea como `T-001` si la escribiste, y un `CLAUDE.md` mínimo con las reglas del tablero.\n- Añade el repo a la configuración, la guarda y recarga el tablero.\n- Si GitHub responde 401, 403, 404 o 422, muestra un mensaje claro en el propio formulario.\n- He actualizado la ayuda del token en Configurar y el README.\n\n**Qué debes tener en cuenta**\n- Crear repos exige un token **clásico** con permiso `repo`. Un token «fine-grained» no puede crear repos en una cuenta personal.\n- Si usas un fine-grained limitado a repos concretos, tampoco vería el repo nuevo.\n- El `CLAUDE.md` que se sube es una versión reducida de este. No incluye la parte del agente del PC Linux. Habría que ampliarlo si quieres que los proyectos nuevos funcionen con el agente.\n\n**Qué deberías revisar**\n- Crear un repo de prueba desde el botón con un token clásico.\n- Que el repo nuevo aparece en el tablero.\n- Que el mensaje de error es el esperado si pruebas con un token fine-grained.\n\n(Modelo: sonnet; coste aproximado: 0.25 USD; tokens: 311 k (7 k de salida, 265 k leídos de caché))\nUso restante: 5 h 83 % (se renueva a las 10:00) · semana 94 % (se renueva el sábado a las 15:00)"
+    agent_session: "95545490-dadf-45d5-8c2b-69dd3e5634fb"
+    agent_branch: agente/t-009-anadir-proyecto
+    agent_cost: 0.2533
+    agent_tokens: 311488
     subtasks:
       - title: "Formulario «Añadir proyecto» en el tablero"
-        status: pendiente
+        status: hecho
       - title: "Crear repo en GitHub vía API con manejo de permisos"
-        status: pendiente
+        status: hecho
       - title: "Inicializar tasks.yaml y CLAUDE.md en el repo nuevo"
-        status: pendiente
+        status: hecho
       - title: "Añadir el repo a la configuración y recargar el tablero"
-        status: pendiente
+        status: hecho
       - title: "Documentar el requisito de token en README y ayuda"
-        status: pendiente
+        status: hecho
   - id: T-010
     title: "Mejoras"
     description: "Quiero que el menu de arriba se quede fijo aunque se haga scroll.\nProyectos y el box de buscar se tienen que ver siempre"
