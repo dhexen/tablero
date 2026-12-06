@@ -182,22 +182,39 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   .top .actions .btn{flex:1}
 }
 /* Móvil: cabecera compacta, proyectos en franja con scroll y una columna a la vez con pestañas */
-.tabs,.menu-btn,.back{display:none}
+.tabs,.menu-btn,.back,.chips{display:none}
 @media (max-width:560px){
   .wrap{padding-top:0;gap:12px}
   .sticky{margin-top:0;padding-top:10px;padding-bottom:8px;gap:8px;max-height:none;overflow:visible}
   .top{gap:6px 10px;flex-wrap:wrap}
   .top h1{font-size:18px;flex:1;min-width:0}
-  .top .meta,.usage{display:none}
+  .top .meta{display:none}
+  .wrap[data-view="board"] .usage{display:none}
   .menu-btn{display:inline-block;min-height:40px;min-width:44px}
   .top .actions{display:none;flex-wrap:wrap}
   .top .actions.open{display:flex}
   .top .actions .btn{flex:1 1 45%;min-height:42px}
   /* Dos pantallas: lista de proyectos y, al elegir uno, su tablero con botón para volver */
   .projects{flex-direction:column;flex-wrap:nowrap;gap:10px}
-  .proj{min-width:0;max-width:none;width:100%;padding:14px;min-height:64px}
-  .proj .name{font-size:16px}
+  .proj{min-width:0;max-width:none;width:100%;padding:14px 16px;gap:9px;border-radius:12px;background:var(--surface)}
+  .proj .name{font-size:17px}
+  .proj .name .dot{width:11px;height:11px}
+  .proj .bar{height:7px;border-radius:4px}
   .proj .sub{font-size:13px}
+  .proj .chips{display:flex;flex-wrap:wrap;gap:6px 14px}
+  .chip{display:inline-flex;align-items:baseline;gap:5px;font:600 15px var(--mono);font-variant-numeric:tabular-nums}
+  .chip i{width:8px;height:8px;border-radius:50%;background:var(--sc);align-self:center}
+  .chip small{font:400 12px var(--font);color:var(--muted)}
+  .proj:first-child{border-style:dashed}
+  /* Uso de Claude: panel con dos medidores grandes */
+  .usage{order:5;flex:1 1 100%;display:grid;grid-template-columns:1fr 1fr;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+  .usage .ut{grid-column:1/-1;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+  .usage > small{grid-column:1/-1;margin-top:-4px}
+  .usage .uw{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:2px 8px;min-width:0}
+  .usage .uw > span:first-child{font-size:13px;color:var(--muted)}
+  .usage .up{font-size:24px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+  .usage .ubar{grid-column:1/-1;width:100%;height:10px;border-radius:5px}
+  .usage .uw small{grid-column:1/-1;font-size:12px}
   .wrap[data-view="list"] .tools,.wrap[data-view="list"] .tabs,.wrap[data-view="list"] .board,.wrap[data-view="list"] .back{display:none}
   .wrap[data-view="list"] .sticky{position:static;border-bottom:0}
   .wrap[data-view="board"] .projects{display:none}
@@ -1085,6 +1102,7 @@ function renderProjects() {
       h("span", { class: "name" }, color && h("span", { class: "dot", style: `--pc:${color}` }), name),
       h("span", { class: "bar", title: STATUSES.map((s) => `${s.label}: ${c[s.key]}`).join(" · ") },
         total ? STATUSES.map((s) => c[s.key] ? h("span", { style: `flex:${c[s.key]};background:var(--s-${s.key})` }) : null) : null),
+      h("span", { class: "chips" }, STATUSES.map((s) => h("span", { class: "chip", style: `--sc:var(--s-${s.key})`, title: s.label }, h("i"), c[s.key], h("small", null, s.label)))),
       h("span", { class: "sub" }, sub),
       costLine(tasks));
   };
