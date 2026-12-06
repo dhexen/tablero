@@ -46,6 +46,10 @@ DEFAULTS = {
     "ntfy_topic": "",            # opcional: aviso al móvil vía https://ntfy.sh/<tema>
     "self_update": True,         # hace git pull del repo tablero y se reinicia si hay versión nueva
     "clone_url": "https://github.com/{repo}.git",
+    # Modelo de Claude en cada fase, para no gastar de más: el análisis va con uno barato y propone con cuál
+    # implementar («modelo» en su JSON); un campo `model` en la tarea, puesto desde el tablero, manda sobre eso.
+    "models": {"plan": "sonnet", "default": "sonnet", "allowed": ["haiku", "sonnet", "opus"]},
+    "model_guide": True,         # mantiene la pauta de modelos en el CLAUDE.md de cada repo (rama por defecto)
 }
 
 
@@ -65,7 +69,14 @@ def load_config():
     except FileNotFoundError:
         sys.exit(f"No existe {CONFIG_PATH}. Ejecuta install.sh o copia config.ejemplo.json ahí.")
     cfg["workdir"] = os.path.expanduser(cfg["workdir"])
+    cfg["models"] = {**DEFAULTS["models"], **(cfg.get("models") or {})}
     return cfg
+
+
+def pick_model(cfg, *wanted):
+    """Primer modelo de `wanted` que esté en la lista de permitidos («haiku», «sonnet», «opus»…)."""
+    allowed = [str(m).lower() for m in cfg["models"]["allowed"]]
+    return next((m for m in (str(w or "").strip().lower() for w in wanted) if m in allowed), None)
 
 
 def secrets_env():
@@ -367,13 +378,20 @@ Lee la tarea y el código que haga falta y decide cómo abordarla:
 - Pregunta SOLO si hay una decisión que cambia de verdad el resultado y que no puedes deducir del código ni de la
   tarea. Cada pregunta con 2-4 opciones concretas. Si puedes decidir tú de forma razonable, decide y no preguntes.
 
+- Elige el modelo con el que se implementará, el más barato que la haga bien: "haiku" para cambios pequeños y
+  mecánicos (textos, configuración, renombrar, un arreglo de pocas líneas); "sonnet" para la mayoría (funciones
+  nuevas, bugs acotados, tests, documentación); "opus" solo si hace falta razonar mucho (diseño o arquitectura,
+  bugs difíciles, refactors grandes, seguridad, cambios delicados en muchos archivos).
+
 Explica el plan en pocas líneas y termina el mensaje con este bloque (listas vacías si no hay):
 ```json
-{{"subtareas": [{{"title": "…", "status": "pendiente"}}], "preguntas": [{{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}}]}}
+{{"modelo": "sonnet", "subtareas": [{{"title": "…", "status": "pendiente"}}], "preguntas": [{{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}}]}}
 ```"""
 
 IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el plan.
 - Haz commits en esta rama a medida que avances, con mensajes claros en español.
+- Para no gastar de más: si delegas en subagentes, usa model "haiku" para buscar, explorar o leer código y para
+  tareas mecánicas; no lances subagentes para lo que resuelves con pocas llamadas.
 - Si el proyecto tiene tests o build, ejecútalos antes de acabar y arregla lo que rompas.
 - Si te bloquea una decisión que solo puedo tomar yo, deja hecho y con commit lo que puedas y termina con:
   ```json
@@ -487,9 +505,11 @@ def open_vscode(cfg, d):
         log(f"No he podido abrir VS Code: {e}")
 
 
-def run_claude(cfg, d, prompt, session=None):
+def run_claude(cfg, d, prompt, session=None, model=None):
     """Lanza Claude Code sin supervisión. Devuelve {ok, text, session, cost}."""
     args = [cfg["claude"], "-p", prompt, "--output-format", "json", *cfg.get("claude_args", [])]
+    if model:
+        args += ["--model", model]
     if session:
         args += ["--resume", session]
     try:
@@ -594,7 +614,7 @@ def save_branch(d, base, tid, what):
     return int(git(d, "rev-list", "--count", f"origin/{base}..HEAD").stdout.strip() or 0)
 
 
-def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, questions, plan, note):
+def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, questions, plan, note, model):
     """Deja las preguntas en la tarea, guarda el avance y espera a que se respondan desde el tablero."""
     if save_branch(d, base, tid, "avance antes de preguntar"):
         git(d, "push", "-q", "-u", "origin", branch)
@@ -602,8 +622,8 @@ def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, q
     notes = f"{stamp} · Necesito que decidas {'esto' if len(questions) == 1 else 'estas cosas'} para seguir. {note}"[:4000]
 
     def changes(text):
-        ch = {"agent": "esperando", "agent_session": session, "agent_branch": branch, "agent_notes": notes,
-              "updated": today()}
+        ch = {"agent": "esperando", "agent_session": session, "agent_branch": branch, "agent_model": model,
+              "agent_notes": notes, "updated": today()}
         ch.update(subtasks_change(text, tid, plan, questions))
         return ch
     commit_board(d, default, tid, changes, f"Agente: {tid} espera respuesta")
@@ -613,7 +633,7 @@ def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, q
            kind="pregunta", task=(repo, tid))
 
 
-def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, cost):
+def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, cost, model=None):
     ahead = save_branch(d, base, tid, "cambios sin commit")
     pr = None
     if ahead:
@@ -621,14 +641,17 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, co
         pr = create_pr(cfg, repo, d, base, branch, f"{tid}: {title}", report)
     else:
         report += "\n\n(No hay cambios: no he abierto pull request.)"
-    if cost:
-        report += f"\n\n(Coste aproximado: {cost:.2f} USD)"
+    if model or cost:
+        report += "\n\n(" + "; ".join(x for x in (f"Modelo: {model}" if model else "",
+                                                 f"coste aproximado: {cost:.2f} USD" if cost else "") if x) + ")"
     stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
     notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:4000]
 
     def changes(text):
         ch = {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": notes,
               "agent_session": None, "agent_branch": None, "updated": today()}
+        if model:
+            ch["agent_model"] = model
         ch.update(subtasks_change(text, tid, subs))
         return ch
     commit_board(d, default, tid, changes, f"Agente: {tid} a revisión")
@@ -652,36 +675,45 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         branch = checkout_work_branch(d, base, tid, title, fields.get("agent_branch") if resuming else None)
         open_vscode(cfg, d)
         fmt = {"repo": repo, "branch": branch, "base": base, "tid": tid}
+        manual = pick_model(cfg, fields.get("model"))   # fijado a mano desde el tablero: manda
         if not resuming:
-            r = run_claude(cfg, d, PLAN.format(block=block_text, **fmt))
+            plan_model = pick_model(cfg, cfg["models"]["plan"])
+            r = run_claude(cfg, d, PLAN.format(block=block_text, **fmt), model=plan_model)
             cost += r["cost"]
             if not r["ok"]:
                 return finish(cfg, repo, d, default, base, branch, tid, title, False,
-                              "Falló el análisis de la tarea: " + r["text"], [], cost)
+                              "Falló el análisis de la tarea: " + r["text"], [], cost, plan_model)
             data, plan_text = extract_json(r["text"])
             subs, questions = clean_subtasks(data.get("subtareas")), clean_questions(data.get("preguntas"))
-            log(f"{repo} {tid}: análisis: {len(subs)} subtarea(s), {len(questions)} pregunta(s)")
+            model = manual or pick_model(cfg, data.get("modelo"), cfg["models"]["default"])
+            log(f"{repo} {tid}: análisis ({plan_model or 'modelo por defecto'}): {len(subs)} subtarea(s), "
+                f"{len(questions)} pregunta(s); implementará con {model or 'el modelo por defecto'}"
+                + (" (fijado a mano)" if manual else ""))
             if questions:
                 return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions,
-                                        subs, plan_text)
-            if subs:
-                commit_board(d, default, tid, lambda text: subtasks_change(text, tid, subs), f"Agente: plan de {tid}")
+                                        subs, plan_text, model)
+            commit_board(d, default, tid,
+                         lambda text: {**subtasks_change(text, tid, subs), **({"agent_model": model} if model else {})},
+                         f"Agente: plan de {tid}")
             session, prompt = r["session"], IMPLEMENT
         else:
+            model = manual or pick_model(cfg, fields.get("agent_model"), cfg["models"]["default"])
             prompt = ANSWERED.format(tid=tid, block=current_block(d, default, tid)) + IMPLEMENT
-        r = run_claude(cfg, d, prompt, session=session)
+        # Al retomar una sesión con --resume se puede cambiar de modelo: el análisis y la implementación van aparte.
+        r = run_claude(cfg, d, prompt, session=session, model=model)
         if not r["ok"] and session and "conversation" in r["text"].lower():
             log(f"{repo} {tid}: no puedo retomar la sesión de Claude; empiezo una nueva con todo el contexto")
-            r = run_claude(cfg, d, RULES.format(block=current_block(d, default, tid), **fmt) + "\n\n" + IMPLEMENT)
+            r = run_claude(cfg, d, RULES.format(block=current_block(d, default, tid), **fmt) + "\n\n" + IMPLEMENT,
+                           model=model)
         cost += r["cost"]
         log(f"{repo} {tid}: Claude terminó ({'bien' if r['ok'] else 'con error'})")
         data, report = extract_json(r["text"])
         questions = clean_questions(data.get("preguntas"))
         if r["ok"] and questions:
             return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions, [],
-                                    report)
+                                    report, model)
         finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report or "Claude terminó sin informe.",
-               clean_subtasks(data.get("subtareas")), cost)
+               clean_subtasks(data.get("subtareas")), cost, model)
     except Exception as e:
         log(f"{repo} {tid}: error: {e}\n{traceback.format_exc()}")
         try:
@@ -711,7 +743,7 @@ def scan(cfg, wanted):
             for b in task_blocks(lines):
                 if (get_field(lines, b, "agent") or "").lower() == wanted:
                     block = "\n".join(l[b["F"] - 2:] for l in lines[b["start"]:b["end"]])
-                    fields = {k: get_field(lines, b, k) for k in ("agent_session", "agent_branch")}
+                    fields = {k: get_field(lines, b, k) for k in ("agent_session", "agent_branch", "agent_model", "model")}
                     return repo, d, default, b["id"], block, get_field(lines, b, "title") or b["id"], fields
         except Exception as e:
             log(f"{repo}: no he podido leerlo: {e}")
@@ -731,6 +763,57 @@ def recover(cfg):
                       "agent_notes": "El agente se cortó a mitad (se apagó el PC o se reinició el servicio). "
                                      "Si quieres reintentarla, vuelve a pasarla a «En curso»."},
                      f"Agente: {tid} se cortó")
+
+
+# Pauta de modelos que el agente mantiene en el CLAUDE.md de cada repo, para que también las sesiones que abres
+# a mano elijan bien. Va entre marcas: si cambia aquí, se actualiza sola; lo de fuera de las marcas no se toca.
+GUIDE_START, GUIDE_END = "<!-- modelos: inicio (lo mantiene el agente del tablero) -->", "<!-- modelos: fin -->"
+MODEL_GUIDE = GUIDE_START + """
+## Modelos: el más barato que haga bien cada cosa
+
+- **Haiku**: buscar y leer código, resúmenes, cambios mecánicos (textos, renombrar, formato, configuración), actualizar `.board/tasks.yaml`.
+- **Sonnet** (por defecto): casi todo lo demás: funciones nuevas, bugs acotados, tests, documentación.
+- **Opus**: solo cuando hace falta razonar mucho: diseño o arquitectura, bugs difíciles, refactors grandes, seguridad.
+- Subagentes: pasa `model: "haiku"` para explorar o buscar, `"sonnet"` para trabajo delegado normal; no lances subagentes para lo que se resuelve con pocas llamadas.
+- En una sesión interactiva no puedes cambiar tu propio modelo: si para la tarea pedida el de la sesión es claramente excesivo (Opus para algo trivial) o se queda corto, dilo en una línea al empezar (se cambia con `/model`).
+- El agente del PC Linux elige solo el modelo de cada tarea (lo anota en `agent_model`); un campo `model` en la tarea, puesto desde el tablero, lo fija a mano.
+""" + GUIDE_END
+
+
+def with_model_guide(text):
+    """CLAUDE.md con la pauta de modelos al día (la añade al final o reemplaza la que hay entre marcas)."""
+    a, b = text.find(GUIDE_START), text.find(GUIDE_END)
+    if a >= 0 and b > a:
+        return text[:a] + MODEL_GUIDE + text[b + len(GUIDE_END):]
+    return (text.rstrip() + "\n\n" if text.strip() else "") + MODEL_GUIDE + "\n"
+
+
+def ensure_model_guides(cfg):
+    """Deja la pauta de modelos en el CLAUDE.md de la rama por defecto de cada repo (commit y push si cambia)."""
+    if not cfg.get("model_guide"):
+        return
+    for repo in cfg["repos"]:
+        try:
+            d = ensure_clone(cfg, repo)
+            git(d, "fetch", "-q", "origin", timeout=120)
+            default = default_branch(d)
+            p = git(d, "show", f"origin/{default}:CLAUDE.md", check=False)
+            text = p.stdout if p.returncode == 0 else ""
+            if with_model_guide(text) == text:
+                continue
+            git(d, "checkout", "-q", "-f", "-B", default, f"origin/{default}")
+            with open(os.path.join(d, "CLAUDE.md"), "w", encoding="utf-8") as f:
+                f.write(with_model_guide(text))
+            git(d, "add", "CLAUDE.md")
+            git(d, "commit", "-q", "-m", "Agente: pauta de modelos en CLAUDE.md")
+            p = git(d, "push", "-q", "origin", default, check=False)
+            if p.returncode == 0:
+                log(f"{repo}: pauta de modelos {'actualizada' if text else 'añadida'} en CLAUDE.md")
+            else:   # p. ej. alguien empujó a la vez: se reintenta en el próximo arranque
+                log(f"{repo}: no he podido subir la pauta de modelos: {(p.stderr or p.stdout).strip()[-300:]}")
+                git(d, "checkout", "-q", "-f", "-B", default, f"origin/{default}", check=False)
+        except Exception as e:
+            log(f"{repo}: no he podido revisar la pauta de modelos: {e}")
 
 
 UPDATE_MARK = os.path.join(os.path.dirname(CONFIG_PATH), ".reinicio-por-actualizacion")
@@ -851,6 +934,8 @@ def main():
     if "--una-vez" not in sys.argv:
         startup_report(cfg)
     recover(cfg)
+    if "--una-vez" not in sys.argv:
+        ensure_model_guides(cfg)
     last_update = 0
     while True:
         if cfg.get("self_update") and time.time() - last_update > 600 and "--una-vez" not in sys.argv:
