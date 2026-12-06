@@ -578,7 +578,7 @@ def notify(cfg, title, msg, url=None, kind="ok", task=None):
     actions = []
     if url:
         actions.append({"action": "view", "label": "Pull request", "url": url})
-    actions.append({"action": "view", "label": "Responder" if kind == "pregunta" else "Tablero", "url": board})
+    actions.append({"action": "view", "label": {"pregunta": "Responder", "error": "Ver opciones"}.get(kind, "Tablero"), "url": board})
     payload = {"topic": topic, "title": title, "message": msg[:1500], "tags": tags, "priority": priority,
                "click": url or board, "actions": actions}
     try:

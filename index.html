@@ -180,6 +180,14 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
 .answers .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .answers .err{color:var(--err-ink);font-size:13px}
 .subs li small.answer{color:var(--s-hecho);font-weight:500}
+.fail{display:flex;flex-direction:column;gap:10px}
+.fail .opt{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.fail .opt small{color:var(--muted);font-size:13px;flex:1 1 200px}
+.fail .opt.col{flex-direction:column;align-items:stretch;border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.fail .opt.col label{display:flex;flex-direction:column;gap:6px;font-weight:500;font-size:14px}
+.fail .opt.col .btn{align-self:flex-start}
+.fail textarea{border:1px solid var(--line);border-radius:7px;padding:8px 10px;background:var(--bg);font:inherit;font-size:15px;width:100%;resize:vertical}
+@media (max-width:560px){.fail textarea{font-size:16px}}
 .pill.agent.run::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:5px;vertical-align:1px;animation:pulse 1.4s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.25}}
 .card .foot a.pill{text-decoration:none;color:var(--accent);border-color:var(--accent)}
@@ -592,13 +600,21 @@ async function moveTask(repo, id, to) {
 
 /* Reintentar una tarea que falló: vuelve a la cola conservando la sesión y la
    rama del agente, para que Claude continúe donde lo dejó en vez de empezar de cero. */
-async function retryTask(repo, id) {
+async function retryTask(repo, id, hint) {
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
     const doc = jsyaml.load(text);
     const t = (doc.tasks || []).find((x) => x && String(x.id) === id);
     if (!t) throw new Error(`La tarea ${id} ya no está en ${repo}.`);
-    const out = setTaskFields(text, id, { status: "en_curso", agent: "cola", updated: todayISO() });
+    const changes = { status: "en_curso", agent: "cola", updated: todayISO() };
+    if (hint) {
+      const now = new Date();
+      const stamp = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const subs = (Array.isArray(t.subtasks) ? t.subtasks : []).filter((x) => x != null).map((x) => (typeof x === "object" ? { ...x } : { title: String(x) }));
+      subs.push({ title: `Decidir: cómo seguir tras el fallo (${stamp})`, status: "hecho", answer: hint });
+      changes.subtasks = subs;
+    }
+    const out = setTaskFields(text, id, changes);
     try {
       await putBoardFile(repo, config.token, out, sha, `Tablero: ${id} reintentar donde se quedó (en cola para el PC)`);
       return { text: out };
@@ -607,14 +623,30 @@ async function retryTask(repo, id) {
     }
   }
 }
-async function doRetry(repo, id) {
+async function doRetry(repo, id, hint) {
   toast(`Poniendo ${id} otra vez en cola…`);
   try {
-    const r = await retryTask(repo, id);
+    const r = await retryTask(repo, id, hint);
     const i = state.projects.findIndex((p) => p.repo === repo);
     if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
     renderAll();
     toast(`${id} en cola: el PC seguirá donde lo dejó en un minuto o dos.`);
+  } catch (e) { toast(e.message); }
+}
+
+async function dismissError(repo, id) {
+  toast(`Quitando el aviso de error de ${id}…`);
+  try {
+    for (let attempt = 1; ; attempt++) {
+      const { sha, text } = await fetchBoardFile(repo, config.token);
+      const out = setTaskFields(text, id, { status: "revision", agent: null, agent_session: null, agent_branch: null, updated: todayISO() });
+      try { await putBoardFile(repo, config.token, out, sha, `Tablero: ${id} en revisión (lo reviso yo)`); var done = out; break; }
+      catch (e) { if (!e.conflict || attempt >= 3) throw e; }
+    }
+    const i = state.projects.findIndex((p) => p.repo === repo);
+    if (i >= 0) { try { state.projects[i] = parseBoard(done, repo); } catch (_) {} }
+    renderAll();
+    toast(`${id} queda en revisión, sin aviso de error.`);
   } catch (e) { toast(e.message); }
 }
 
@@ -711,6 +743,7 @@ function parseBoard(text, repo) {
       pr: t.pr != null ? String(t.pr) : "",
       agentNotes: t.agent_notes != null ? String(t.agent_notes).trim() : "",
       agentSession: t.agent_session != null ? String(t.agent_session) : "",
+      agentBranch: t.agent_branch != null ? String(t.agent_branch) : "",
     };
   });
   const latest = tasks.reduce((m, t) => (t.updated && (!m || t.updated > m) ? t.updated : m), null);
@@ -938,15 +971,30 @@ function openTask(t) {
       t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null]) : null,
     !state.demo && t.id ? section("Modelo para el PC", h("select", { class: "model", "aria-label": "Modelo para el PC",
       onchange: (e) => doSetModel(t.repo, t.id, e.target.value) }, modelOptions().map((o) => { if (o.value === t.model) o.selected = true; return o; }))) : null,
-    !state.demo && t.id && t.agent === "error" && t.agentSession ? section("El PC falló", h("div", { class: "move" },
-      h("button", { class: "btn primary", type: "button", onclick: () => { closeTask(); doRetry(t.repo, t.id); } }, "Reintentar donde se quedó"),
-      h("span", { class: "missing" }, "o «En curso» abajo para empezar de cero"))) : null,
+    !state.demo && t.id && t.agent === "error" ? errorOptions(t) : null,
     !state.demo && t.id ? section("Mover a", h("div", { class: "move" }, STATUSES.filter((s) => s.key !== t.status).map((s) =>
       h("button", { class: "btn go", type: "button", style: `--sc:var(--s-${s.key})`, onclick: () => { closeTask(); doMove(t.repo, t.id, s.key); } },
-        s.key === "en_curso" ? (t.agent === "error" && t.agentSession ? "En curso · empezar de cero" : "En curso · lanzar en el PC") : s.label)))) : null));
+        s.key === "en_curso" ? (t.agent === "error" ? "En curso · empezar de cero" : "En curso · lanzar en el PC") : s.label)))) : null));
   const dlg = $("task-dlg");
   if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
   dlg.querySelector(".close").focus();
+}
+/* Tras un fallo del PC: opciones para seguir en vez de un error sin salida. */
+function errorOptions(t) {
+  const hint = h("textarea", { rows: "2", placeholder: "Ej.: «Sáltate los tests, el entorno no los tiene» o «Hazlo más simple, sin tocar X»" });
+  const branchUrl = t.agentBranch ? `https://github.com/${t.repo}/tree/${t.agentBranch}` : "";
+  const opt = (label, help, onclick, primary) => h("div", { class: "opt" },
+    h("button", { class: `btn${primary ? " primary" : ""}`, type: "button", onclick }, label), h("small", null, help));
+  return h("section", null, h("h3", null, "El PC no pudo terminar: ¿cómo seguimos?"),
+    h("div", { class: "fail" },
+      t.agentSession ? opt("Reintentar donde se quedó", "Misma conversación de Claude y lo que ya llevaba hecho.", () => { closeTask(); doRetry(t.repo, t.id); }, true) : null,
+      h("div", { class: "opt col" },
+        h("label", null, "Reintentar con indicaciones", hint),
+        h("button", { class: "btn", type: "button", onclick: () => { const v = hint.value.trim(); if (!v) { hint.focus(); return; } closeTask(); doRetry(t.repo, t.id, v); } },
+          t.agentSession ? "Seguir con estas indicaciones" : "Empezar con estas indicaciones")),
+      opt("Empezar de cero", "Nueva conversación y nueva rama; lo anterior se queda donde está.", () => { closeTask(); doMove(t.repo, t.id, "en_curso"); }),
+      t.pr || branchUrl ? opt("Ver lo que llegó a hacer", t.pr ? "Abre el pull request." : "Abre su rama en GitHub.", () => window.open(t.pr || branchUrl, "_blank", "noopener")) : null,
+      opt("Lo reviso yo", "Quita el aviso de error y la deja en revisión.", () => { closeTask(); dismissError(t.repo, t.id); })));
 }
 function answerForm(t) {
   const open = (t.subtasks || []).filter((s) => s.decision && s.status !== "hecho");
