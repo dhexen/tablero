@@ -57,7 +57,7 @@ Ver también [la sección de seguridad del README principal](../README.md#seguri
 - `gh` ve una configuración vacía, sin sesión;
 - git no tiene ayudante de credenciales ni puede preguntar contraseñas.
 
-Además, aunque va con `--dangerously-skip-permissions`, le quedan bloqueadas las órdenes de `claude_deny`: `git push`, `gh`, `sudo`, `rm -rf /` o `~`, y leer `~/.config/tablero-agente`, `~/.ssh`, `~/.config/gh`… Puede hacer commits en su rama, nada más. `python3 agente.py --comprobar` verifica que Claude no puede hacer push. Si algún día necesitas que Claude use GitHub, pon `"claude_github": true`. No es recomendable.
+No hay órdenes bloqueadas (ya no existe `claude_deny`): va con `--dangerously-skip-permissions` y puede hacer lo mismo que en VS Code. Lo único que no tiene son tus credenciales de GitHub (el push y el pull request los hace el agente); `"claude_github": true` se las da. `python3 agente.py --comprobar` indica si Claude puede o no hacer push.
 
 Esto es un cinturón, no una jaula: Claude corre con tu usuario y un comando enrevesado podría saltarse las reglas. Por eso el muro de verdad son el token sin Administration y la protección de ramas.
 
@@ -79,9 +79,26 @@ El agente lanza Claude Code con los mismos permisos que una sesión interactiva 
 shell, web, subagentes, tests. No está limitado a tareas sencillas. Las diferencias con VS Code son que nadie le
 contesta a mitad (solo puede dejar preguntas «Decidir: …») y que corta a los `timeout_minutes`. Los prompts le piden
 hacer la tarea completa (buscar, escribir, probar, comprobar) sin pedir permiso.
+Además usa lo mismo que VS Code: `claude -p` carga el CLAUDE.md del repo, tus ajustes y skills de usuario, y los
+prompts le piden razonar a fondo, invocar skills, delegar en subagentes (en paralelo si procede), revisar su propio
+diff antes de acabar y diagnosticar los fallos en vez de recortar la tarea. Salvo que fijes `model` en la tarea, el modelo lo elige el análisis.
 
 ## Charla de la tarea
 
 `agent_notes` acumula todos los informes del PC (y lo que pides con «Pedir cambios») separados por una línea `---`,
-hasta unos 12.000 caracteres (se recortan los más antiguos). Las entradas tuyas empiezan por `Tú · `. La ficha las
-enseña como un hilo: lo último destacado y lo anterior plegado.
+hasta unos 30.000 caracteres (se recortan los más antiguos; en el fichero van de antiguo a nuevo). Las entradas tuyas empiezan por `Tú · `. La ficha las
+enseña como un hilo de más nuevo a más antiguo: lo último arriba y destacado, lo anterior plegado debajo.
+
+## Peticiones nuevas en una tarea
+
+Cuando pides cambios (o respondes) y aparecen cosas que no estaban, Claude las añade a `subtasks` de la tarea. Si una
+petición es demasiado grande para esa tarea, el agente crea una tarea aparte en `pendiente` con todo lo pedido
+(`description`, `why`, `related: T-001`) y de id `T-001b`, `T-001c`… (campo `tareas_nuevas` del JSON final), y deja en
+la tarea original una subtarea «Ampliado en T-001b: …». Esto vale para todos los repos del tablero: la configuración
+del agente (`config.json`) es única y no hay bloqueos de órdenes por proyecto.
+
+## Informe del PC en la ficha (layout D)
+
+El último mensaje se pinta con estado en una línea, chips (modelo y coste) y secciones plegables (la primera abierta).
+Entiende `- **Título:** texto`, `**Título**` y `## Título`; sin secciones, enseña el texto tal cual. Si pides mockups,
+el agente te da directamente la URL de vista previa de la rama (htmlpreview.github.io) para abrirla antes de fusionar.
