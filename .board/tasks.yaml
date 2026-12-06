@@ -199,9 +199,9 @@ tasks:
     title: "Vista movil"
     description: "En el movil la vista no se puede usar bien, el menu de arriba ocupa media pantalla y navegar es bastante dificil. Me gustaria un rediseño de la version movil para que se vieran las columnas se pendiente, en curso etc.. bien y sea usable."
     why: "No es usable la version movil"
-    status: revision
+    status: en_curso
     updated: 2026-12-06
-    agent: hecho
+    agent: cola
     agent_model: sonnet
     pr: "https://github.com/dhexen/tablero/pull/7"
     agent_notes: "06/12 08:46 · Terminado. Hice el cambio que pedías: en móvil ahora hay dos pantallas, la lista de proyectos y el tablero del proyecto elegido. Está en un commit más en esta rama y el pull request se actualiza solo. Sigue sin probarse en navegador ni en móvil real. Solo comprobé que el JavaScript pasa `node --check`.\n\n**Cómo funciona ahora (pantallas de 560 px o menos)**\n- **Pantalla 1, proyectos:** al abrir solo salen los proyectos, en tarjetas grandes y a todo lo ancho, con la opción «Todos» incluida. En esta pantalla no se ven ni el buscador, ni las pestañas ni las columnas, y la cabecera no queda fija.\n- **Pantalla 2, tablero:** al tocar un proyecto aparece arriba el botón «← Proyectos · nombre», y debajo el buscador, las pestañas Pendiente / En curso / Revisión / Hecho con su contador, y la columna elegida. Al volver se muestra otra vez la lista para elegir otro.\n- **El resto sigue como antes:** el menú «⋯» con las acciones y el escritorio, que no cambia.\n\n**Decisiones**\n- **Una columna a la vez:** interpreté «las 4 columnas» como las 4 pestañas del proyecto, con una columna visible a la vez. Si prefieres las cuatro apiladas en vertical, es un cambio pequeño.\n- **Siempre empieza en la lista:** en móvil se arranca en la lista de proyectos aunque ya hubieras elegido uno.\n\n**Qué revisar**\n- Abre el tablero en el móvil y mira que el flujo lista, tablero y volver se sienta bien.\n- Mira que el botón de volver quede cómodo con nombres de proyecto largos. El texto se recorta con «…».\n- Comprueba que a 1000 px o más sigue todo igual.\n\n(Modelo: sonnet; coste aproximado: 0.23 USD; tokens: 444 k (8 k de salida, 410 k leídos de caché))\nUso restante: 5 h 81 % (se renueva a las 10:00) · semana 94 % (se renueva el sábado a las 15:00)"
@@ -209,6 +209,7 @@ tasks:
     agent_branch: agente/t-011-vista-movil
     agent_cost: 0.4673
     agent_tokens: 859161
+    agent_request: "Me parece bien ahora pero la primera pantalla es un poco cutre y no salen los % gastados diarios ni semanales. Podrias mejorar el diseño de la primera pantalla?"
     subtasks:
       - title: "Cabecera compacta en móvil (menú ⋯, proyectos con scroll)"
         status: hecho
