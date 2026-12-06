@@ -201,4 +201,4 @@ tasks:
     why: "No es usable la version movil"
     status: en_curso
     updated: 2026-12-06
-    agent: cola
+    agent: trabajando
