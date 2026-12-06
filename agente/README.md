@@ -88,3 +88,11 @@ diff antes de acabar y diagnosticar los fallos en vez de recortar la tarea. Salv
 `agent_notes` acumula todos los informes del PC (y lo que pides con «Pedir cambios») separados por una línea `---`,
 hasta unos 30.000 caracteres (se recortan los más antiguos; en el fichero van de antiguo a nuevo). Las entradas tuyas empiezan por `Tú · `. La ficha las
 enseña como un hilo de más nuevo a más antiguo: lo último arriba y destacado, lo anterior plegado debajo.
+
+## Peticiones nuevas en una tarea
+
+Cuando pides cambios (o respondes) y aparecen cosas que no estaban, Claude las añade a `subtasks` de la tarea. Si una
+petición es demasiado grande para esa tarea, el agente crea una tarea aparte en `pendiente` con todo lo pedido
+(`description`, `why`, `related: T-001`) y de id `T-001b`, `T-001c`… (campo `tareas_nuevas` del JSON final), y deja en
+la tarea original una subtarea «Ampliado en T-001b: …». Esto vale para todos los repos del tablero: la configuración
+del agente (`config.json`) es única y no hay bloqueos de órdenes por proyecto.

@@ -454,7 +454,7 @@ def board_worktree(d):
     return wt
 
 
-def commit_board(d, branch, tid, changes, message):
+def commit_board(d, branch, tid, changes, message, post=None):
     """Aplica cambios a una tarea en la rama por defecto y hace push, reintentando si alguien empujó a la vez.
     Trabaja en un worktree aparte y sin rama (HEAD suelto): la carpeta de Claude sigue en su rama de trabajo."""
     wt = board_worktree(d)
@@ -465,9 +465,11 @@ def commit_board(d, branch, tid, changes, message):
         with open(path, encoding="utf-8", newline="") as f:
             text = f.read()
         ch = changes(text) if callable(changes) else changes
-        if not ch:
+        if not ch and not post:
             return
-        out = set_fields(text, tid, ch)
+        out = set_fields(text, tid, ch) if ch else text
+        if post:
+            out = post(out)
         if out == text:
             return
         with open(path, "w", encoding="utf-8", newline="") as f:
@@ -555,11 +557,16 @@ IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el
   ```
 - Mientras trabajas, ve contando en una frase o dos qué haces y por qué antes de cada paso importante (el tablero
   enseña esas frases como «Paso a paso», sin código ni salidas de órdenes).
+- Si en esta petición hay cosas nuevas que no estaban en las subtareas, añádelas en «subtareas» (título corto,
+  con su estado) para que el tablero las muestre. Si una de las peticiones es demasiado grande para esta tarea
+  (varios días de trabajo, un proyecto en sí mismo), no la hagas aquí: descríbela en «tareas_nuevas» con todo lo
+  pedido (title, description, why) y se creará una tarea aparte relacionada (T-001b…). Haz en esta lo demás.
 - Si no, tu ÚLTIMO mensaje es el resumen para el pull request y el tablero, en español y breve: qué has hecho,
   qué has comprobado (tests, build), decisiones tomadas, próximos pasos si quedan y qué debería revisar yo. Termínalo con el estado
   de las subtareas (mismos títulos que en el plan) y lo aprendido:
   ```json
   {"subtareas": [{"title": "…", "status": "hecho"}],
+   "tareas_nuevas": [{"title": "…", "description": "…", "why": "…"}],
    "aprendizajes": ["…"], "obsoletas": ["…"]}
   ```
 - «aprendizajes» (0 a 3, lo normal es ninguno o uno): solo lo que no se deduce leyendo el código y le ahorraría
@@ -616,6 +623,47 @@ def clean_subtasks(items):
         st = str(it.get("status") or "pendiente").strip().lower()
         out.append({"title": " ".join(str(it["title"]).split())[:200], "status": st if st in SUB_STATUSES else "pendiente"})
     return out[:15]
+
+
+def clean_new_tasks(items):
+    """Tareas nuevas que propone Claude cuando una petición es demasiado grande para esta tarea."""
+    out = []
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict) or not str(it.get("title") or "").strip():
+            continue
+        out.append({"title": " ".join(str(it["title"]).split())[:120],
+                    "description": str(it.get("description") or "").strip()[:2000],
+                    "why": str(it.get("why") or "").strip()[:600]})
+    return out[:3]
+
+
+def add_related_tasks(text, parent, items):
+    """Añade al final de tasks.yaml tareas pendientes relacionadas con `parent` (T-013 → T-013b, T-013c…).
+    Devuelve (texto nuevo, ids creados)."""
+    eol = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(eol)
+    trailing = bool(lines) and lines[-1] == ""
+    if trailing:
+        lines.pop()
+    blocks = task_blocks(lines)
+    if not blocks or not items:
+        return text, []
+    base = re.sub(r"[a-z]+$", "", parent)
+    taken = {b["id"] for b in blocks}
+    ids, new, F = [], [], blocks[-1]["F"]
+    for it in items:
+        nid = next(f"{base}{c}" for c in "bcdefghijklmnopqrstuvwxyz" if f"{base}{c}" not in taken)
+        taken.add(nid)
+        ids.append(nid)
+        why = (it["why"].rstrip(". ") + ". " if it["why"] else "") + f"Sale de una petición hecha en {parent}."
+        fields = [("id", nid), ("title", it["title"]), ("description", it["description"] or it["title"]),
+                  ("why", why), ("status", "pendiente"), ("related", parent), ("updated", today())]
+        for n, (k, v) in enumerate(fields):
+            new.append(" " * (F - 2) + ("- " if n == 0 else "  ") * 1 + f"{k}: {yaml_value(v)}" if n == 0
+                       else " " * F + f"{k}: {yaml_value(v)}")
+    at = blocks[-1]["end"]
+    lines[at:at] = new
+    return eol.join(lines) + (eol if trailing else ""), ids
 
 
 def clean_questions(items):
@@ -1275,7 +1323,7 @@ def branch_from_pr(pr):
 
 
 def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, use, model=None, session=None,
-           learned=None):
+           learned=None, new_tasks=None):
     ahead = save_branch(d, base, tid, "cambios sin commit", branch)
     pr = None
     if ahead:
@@ -1291,6 +1339,21 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
                 report += "\n\nApuntado en el CLAUDE.md para las próximas tareas:\n" + "\n".join(f"- {x}" for x in added)
         except Exception as e:
             log(f"{repo} {tid}: no he podido apuntar lo aprendido en CLAUDE.md: {e}")
+    created = []
+    if new_tasks:
+        def post(text):
+            out, ids = add_related_tasks(text, tid, new_tasks)
+            created[:] = ids
+            return out
+        try:
+            commit_board(d, default, tid, {}, f"Agente: tareas relacionadas con {tid}", post=post)
+        except Exception as e:
+            log(f"{repo} {tid}: no he podido crear las tareas relacionadas: {e}")
+        if created:
+            subs = list(subs) + [{"title": f"Ampliado en {i}: {t['title']}"[:200], "status": "pendiente"}
+                                 for i, t in zip(created, new_tasks)]
+            report += "\n\nTareas nuevas relacionadas (en pendiente): " + ", ".join(
+                f"{i} «{t['title']}»" for i, t in zip(created, new_tasks))
     gist = first_lines(report)   # para el aviso, sin el resumen de uso (que va aparte)
     summary = usage_summary(use, model)
     if summary:
@@ -1397,7 +1460,8 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions, [],
                                     report, model, use)
         finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report or "Claude terminó sin informe.",
-               clean_subtasks(data.get("subtareas")), use, model, session, learned=data)
+               clean_subtasks(data.get("subtareas")), use, model, session, learned=data,
+               new_tasks=clean_new_tasks(data.get("tareas_nuevas")))
     except Exception as e:
         log(f"{repo} {tid}: error: {e}\n{traceback.format_exc()}")
         # Guardo la sesión y la rama: desde la ficha se puede «Reintentar donde se quedó» sin empezar de cero.
