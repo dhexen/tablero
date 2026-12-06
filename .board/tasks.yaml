@@ -190,3 +190,4 @@ tasks:
     status: en_curso
     updated: 2026-12-06
     agent: trabajando
+    agent_model: sonnet
