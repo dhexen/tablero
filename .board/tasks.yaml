@@ -202,3 +202,13 @@ tasks:
     status: en_curso
     updated: 2026-12-06
     agent: trabajando
+    agent_model: sonnet
+    subtasks:
+      - title: "Cabecera compacta en móvil (menú ⋯, proyectos con scroll)"
+        status: pendiente
+      - title: "Pestañas de estado: una columna a la vez en móvil"
+        status: pendiente
+      - title: "Ajustes táctiles en tarjetas, ficha y diálogos"
+        status: pendiente
+      - title: "Probar en viewport móvil y escritorio"
+        status: pendiente
