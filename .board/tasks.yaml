@@ -219,5 +219,6 @@ tasks:
   - id: T-012
     title: "Adjuntar archivos"
     description: "Estaría bien poder tener la opción de poder adjuntar archivos ya sean de muestra para indicar que quiero hacer en la petición o adjuntar archivos como respuesta de una tarea en revisión."
-    status: pendiente
+    status: en_curso
     updated: 2026-12-06
+    agent: cola
