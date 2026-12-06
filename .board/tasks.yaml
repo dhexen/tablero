@@ -247,4 +247,4 @@ tasks:
     description: "Mi idea con este tablero es poder trabajar con el como si fuera un visual studio code pero en tarjetas como jira.\n\nCon esto quiero decir que cuando una tarea se complica más de la cuenta o tiene que lanzar algo o por ejemplo, la tarea T-001 de modelos que la estoy lanzando en visual studio code me esta haciendo muchisimas más cosas que la lanzada desde el tablero. Por ejemplo las charlas ted se ha ofrecido a buscarlas el, trabajarlas, hacer los test, etc.. es posible hacer esto aqui? O solo puedo hacer tareas sencillas?\n\nTambién he visto que pierdo toda la conversación anterior cuando hago una segunda o tercera consulta de la misma tarea. Y el formateo de esa charla también debería cambiar y tener un layout con mejor visibilidad"
     status: en_curso
     updated: 2026-12-06
-    agent: cola
+    agent: trabajando
