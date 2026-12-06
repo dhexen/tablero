@@ -178,11 +178,10 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
 @media (max-width:560px){
   .nt input,.nt textarea,.nt select,.task select.model{font-size:16px}
   .nt .pair{grid-template-columns:1fr}
-  .top .actions{margin-left:0;width:100%}
-  .top .actions .btn{flex:1}
 }
 /* Móvil: cabecera compacta, proyectos en franja con scroll y una columna a la vez con pestañas */
-.tabs,.menu-btn,.back,.chips{display:none}
+.tabs,.back,.chips,.btn .ico{display:none}
+@keyframes spin{to{transform:rotate(360deg)}}
 @media (max-width:560px){
   .wrap{padding-top:0;gap:12px}
   .sticky{margin-top:0;padding-top:10px;padding-bottom:8px;gap:8px;max-height:none;overflow:visible}
@@ -190,10 +189,17 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   .top h1{font-size:18px;flex:1;min-width:0}
   .top .meta{display:none}
   .wrap[data-view="board"] .usage{display:none}
-  .menu-btn{display:inline-block;min-height:40px;min-width:44px}
-  .top .actions{display:none;flex-wrap:wrap}
-  .top .actions.open{display:flex}
-  .top .actions .btn{flex:1 1 45%;min-height:42px}
+  .top .actions{margin-left:auto;width:auto;flex-wrap:nowrap;gap:6px}
+  .top .actions .btn{flex:none;width:44px;height:44px;min-height:44px;padding:0;display:inline-flex;align-items:center;justify-content:center}
+  .btn .ico{display:block}
+  .btn .lbl{display:none}
+  .btn.spin .ico{animation:spin 1s linear infinite}
+  .top .usage{order:5}
+  /* Ficha de tarea: pantalla casi completa y cabecera fija con una ✕ grande */
+  .task-dlg{width:calc(100vw - 16px);max-height:calc(100dvh - 16px)}
+  .task{padding:0 16px 22px}
+  .task .head{position:sticky;top:0;z-index:2;background:var(--surface);margin:0 -16px;padding:10px 16px;border-bottom:1px solid var(--line)}
+  .task .close{width:44px;height:44px;padding:0;font-size:20px;flex:none;border-radius:50%}
   /* Dos pantallas: lista de proyectos y, al elegir uno, su tablero con botón para volver */
   .projects{flex-direction:column;flex-wrap:nowrap;gap:10px}
   .proj{min-width:0;max-width:none;width:100%;padding:14px 16px;gap:9px;border-radius:12px;background:var(--surface)}
@@ -276,12 +282,11 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <h1>Tablero de proyectos</h1>
     <span class="meta" id="meta"></span>
     <div class="usage" id="usage" aria-label="Uso de la suscripción de Claude"></div>
-    <button class="btn menu-btn" id="btn-menu" type="button" aria-expanded="false" aria-controls="actions" aria-label="Más acciones">⋯</button>
     <div class="actions" id="actions">
-      <button class="btn primary" id="btn-new" type="button">+ Nueva tarea</button>
-      <button class="btn" id="btn-addproj" type="button">+ Añadir proyecto</button>
-      <button class="btn" id="btn-refresh" type="button">Actualizar</button>
-      <button class="btn" id="btn-config" type="button">Configurar</button>
+      <button class="btn primary" id="btn-new" type="button" title="Nueva tarea" aria-label="Nueva tarea"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">+ Nueva tarea</span></button>
+      <button class="btn" id="btn-addproj" type="button" title="Añadir proyecto" aria-label="Añadir proyecto"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg><span class="lbl">+ Añadir proyecto</span></button>
+      <button class="btn" id="btn-refresh" type="button" title="Actualizar" aria-label="Actualizar"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span class="lbl">Actualizar</span></button>
+      <button class="btn" id="btn-config" type="button" title="Configurar" aria-label="Configurar"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="lbl">Configurar</span></button>
     </div>
   </div>
 
@@ -1070,7 +1075,6 @@ function sortTasks(list, status) {
   return list.slice().sort((a, b) => (status === "pendiente" ? prio(a) - prio(b) : 0) || time(b) - time(a));
 }
 
-$("btn-menu").onclick = () => { const o = $("actions").classList.toggle("open"); $("btn-menu").setAttribute("aria-expanded", String(o)); };
 function applyView() {
   $("wrap").dataset.view = state.mview;
   const p = state.projects.find((x) => x.repo === state.selected);
@@ -1079,7 +1083,8 @@ function applyView() {
 $("btn-back").onclick = () => { state.mview = "list"; applyView(); window.scrollTo({ top: 0 }); };
 function renderTop() {
   $("btn-refresh").disabled = state.loading;
-  $("btn-refresh").textContent = state.loading ? "Cargando…" : "Actualizar";
+  $("btn-refresh").querySelector(".lbl").textContent = state.loading ? "Cargando…" : "Actualizar";
+  $("btn-refresh").classList.toggle("spin", state.loading);
   if (state.loading) { $("meta").textContent = `Leyendo ${config.repos.length} repos…`; return; }
   const n = state.projects.length;
   const when = state.loadedAt ? ` · leído a las ${state.loadedAt.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}` : "";
