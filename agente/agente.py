@@ -46,6 +46,9 @@ DEFAULTS = {
     "ntfy_topic": "",            # opcional: aviso al móvil vía https://ntfy.sh/<tema>
     "self_update": True,         # hace git pull del repo tablero y se reinicia si hay versión nueva
     "clone_url": "https://github.com/{repo}.git",
+    # Carpetas locales (no están en GitHub) que algún repo usa con una ruta relativa como «../rpg-books»:
+    # {"rpg-books": "~/Documentos/proyecto/rol/rpg-books"} crea ese enlace junto a las copias del agente.
+    "links": {},
     # Modelo de Claude en cada fase, para no gastar de más: el análisis va con uno barato y propone con cuál
     # implementar («modelo» en su JSON); un campo `model` en la tarea, puesto desde el tablero, manda sobre eso.
     "models": {"plan": "sonnet", "default": "sonnet", "allowed": ["haiku", "sonnet", "opus"]},
@@ -332,6 +335,26 @@ def set_fields(text, tid, changes):
 # ---------------------------------------------------------------------------
 def repo_dir(cfg, repo):
     return os.path.join(cfg["workdir"], "repos", repo.replace("/", "__"))
+
+
+def ensure_links(cfg):
+    """Enlaces simbólicos a carpetas locales junto a las copias de los repos (ver «links» en la configuración):
+    así una ruta relativa como «../rpg-books» funciona igual que en tu carpeta de siempre, sin copiar nada."""
+    base = os.path.join(cfg["workdir"], "repos")
+    os.makedirs(base, exist_ok=True)
+    for name, target in (cfg.get("links") or {}).items():
+        link, target = os.path.join(base, name), os.path.expanduser(target)
+        if not os.path.isdir(target):
+            log(f"Enlace «{name}»: no existe {target}")
+        elif os.path.islink(link) and os.path.realpath(link) == os.path.realpath(target):
+            continue
+        elif os.path.lexists(link) and not os.path.islink(link):
+            log(f"Enlace «{name}»: ya hay una carpeta de verdad en {link}; no la toco")
+        else:
+            if os.path.islink(link):
+                os.remove(link)
+            os.symlink(target, link)
+            log(f"Enlace «{name}» → {target}")
 
 
 def ensure_clone(cfg, repo):
@@ -1056,6 +1079,10 @@ def main():
     # Lo primero, buscar versión nueva: si la instalada tiene un fallo que la tumba más adelante, así se arregla sola.
     if cfg.get("self_update") and "--una-vez" not in sys.argv:
         self_update()
+    try:
+        ensure_links(cfg)
+    except OSError as e:
+        log(f"No he podido crear los enlaces a carpetas locales: {e}")
     topic_ok, topic_msg = ntfy_topic_check(cfg)
     if not topic_ok:
         log("Aviso de seguridad: " + topic_msg)
