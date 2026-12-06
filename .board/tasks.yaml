@@ -108,6 +108,7 @@ tasks:
     updated: 2026-12-06
     agent: trabajando
     agent_notes: "El agente falló: No he sabido actualizar T-007 en .board/tasks.yaml sin estropearlo."
+    agent_model: opus
     subtasks:
       - title: "Decidir: contraseña en el tablero"
         status: hecho
