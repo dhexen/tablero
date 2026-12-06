@@ -199,9 +199,9 @@ tasks:
     title: "Vista movil"
     description: "En el movil la vista no se puede usar bien, el menu de arriba ocupa media pantalla y navegar es bastante dificil. Me gustaria un rediseño de la version movil para que se vieran las columnas se pendiente, en curso etc.. bien y sea usable."
     why: "No es usable la version movil"
-    status: revision
+    status: en_curso
     updated: 2026-12-06
-    agent: hecho
+    agent: cola
     agent_model: sonnet
     pr: "https://github.com/dhexen/tablero/pull/8"
     agent_notes: "06/12 08:50 · Terminado. Rediseñé la primera pantalla del móvil y ahora salen los % de uso diario y semanal. Está en un commit más en esta rama, así que el pull request se actualiza solo. Sigo sin haberlo visto en un navegador ni en un móvil real. Solo comprobé que el JavaScript pasa `node --check`.\n\n**Qué cambia en la primera pantalla (560 px o menos)**\n- **Panel de uso de Claude:**\n  - Antes se ocultaba en móvil; ahora es un panel con dos medidores grandes, «5 h» y «semana».\n  - Cada medidor muestra el % en grande, una barra gruesa y la hora de renovación (↻).\n  - El color cambia a ámbar o rojo según el nivel, igual que en escritorio.\n  - Debajo va el «hace X min» de la última medición del PC.\n  - Solo se ve en la lista de proyectos, no dentro del tablero de un proyecto.\n- **Tarjetas de proyecto:**\n  - Nombre más grande y barra de estados más gruesa.\n  - Una fila nueva con los contadores por estado y su punto de color (Pendiente, En curso, Revisión, Hecho).\n  - Debajo, la línea de resumen y el coste.\n  - La tarjeta «Todos» tiene borde discontinuo para distinguirla.\n\n**Qué revisar**\n- Abre el tablero en el móvil y mira que el panel de uso quede bien. Está colocado el último dentro de la cabecera, así que con el menú «⋯» abierto aparecen primero los botones.\n- Si el PC aún no ha publicado el uso, el panel no se muestra, como en escritorio.\n- Comprueba que a 1000 px o más sigue todo igual.\n\n(Modelo: sonnet; coste aproximado: 0.30 USD; tokens: 625 k (11 k de salida, 581 k leídos de caché))\nUso restante: 5 h 81 % (se renueva a las 10:00) · semana 94 % (se renueva el sábado a las 15:00)"
@@ -209,6 +209,7 @@ tasks:
     agent_branch: agente/t-011-vista-movil
     agent_cost: 0.7686
     agent_tokens: 1484638
+    agent_request: "No he visto ningun cambio en la primera pantalla pero hay varias cosas ademas. En los popup de cuando entras en una tarea no existe una x para cerrarla, ademas tienes que darle a los ... Para actualizar la pagina o crear algo nuevo, no podrian ser iconos?"
     subtasks:
       - title: "Cabecera compacta en móvil (menú ⋯, proyectos con scroll)"
         status: hecho
