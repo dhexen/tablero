@@ -70,6 +70,7 @@ a{color:var(--accent)}
 .bar{display:flex;height:5px;border-radius:3px;overflow:hidden;background:var(--sunken);gap:1px}
 .bar span{min-width:0}
 .proj .sub{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.proj .sub.cost{margin-top:-3px}
 
 .tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .tools input[type=search]{flex:1 1 240px;max-width:380px;border:1px solid var(--line);background:var(--surface);border-radius:7px;padding:7px 11px}
@@ -757,6 +758,25 @@ function parseSubtasks(list) {
       options: Array.isArray(s.options) ? s.options.map(String) : [], answer: s.answer != null ? String(s.answer) : "" };
   }).filter(Boolean);
 }
+/* Coste aproximado que el PC ha gastado en la tarea (suma de todas sus ejecuciones). Las tareas de antes de
+   llevar la cuenta solo tienen el de su último informe. */
+function costOf(t) {
+  if (t.agent_cost != null) return Number(t.agent_cost) || 0;
+  const m = /coste aproximado: ([\d.]+) USD/.exec(t.agent_notes != null ? String(t.agent_notes) : "");
+  return m ? parseFloat(m[1]) || 0 : 0;
+}
+function money(n) { return n.toLocaleString("es-ES", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function fmtTokens(n) {
+  if (n >= 1e6) return `${(n / 1e6).toLocaleString("es-ES", { maximumFractionDigits: 1 })} M`;
+  return n >= 1000 ? `${Math.round(n / 1000)} k` : String(n);
+}
+const COST_HELP = "Coste aproximado de lo que ha hecho el PC con Claude, al precio de la API. Con la suscripción no se cobra aparte: sirve para comparar.";
+function costLine(tasks) {
+  const cost = tasks.reduce((s, t) => s + (t.agentCost || 0), 0);
+  const tokens = tasks.reduce((s, t) => s + (t.agentTokens || 0), 0);
+  return cost || tokens ? h("span", { class: "sub cost", title: COST_HELP }, `PC: ${money(cost)}${tokens ? ` · ${fmtTokens(tokens)} tokens` : ""}`) : null;
+}
+
 function parseBoard(text, repo) {
   let doc;
   try { doc = jsyaml.load(text); } catch (e) { throw new Error("El YAML no es válido: " + String(e.message || e).split("\n")[0]); }
@@ -784,6 +804,8 @@ function parseBoard(text, repo) {
       agentSession: t.agent_session != null ? String(t.agent_session) : "",
       agentBranch: t.agent_branch != null ? String(t.agent_branch) : "",
       agentRequest: t.agent_request != null ? String(t.agent_request) : "",
+      agentCost: costOf(t),
+      agentTokens: Number(t.agent_tokens) || 0,
     };
   });
   const latest = tasks.reduce((m, t) => (t.updated && (!m || t.updated > m) ? t.updated : m), null);
@@ -893,19 +915,20 @@ function renderBanner() {
 function renderProjects() {
   const box = $("projects"); box.replaceChildren();
   const all = counts(state.projects.flatMap((p) => p.tasks));
-  const item = (key, name, c, sub, color) => {
+  const item = (key, name, c, sub, color, tasks) => {
     const total = c.pendiente + c.en_curso + c.revision + c.hecho;
     return h("button", { class: "proj", type: "button", "aria-pressed": String(state.selected === key),
         onclick: () => { state.selected = key; state.showAllDone = false; renderProjects(); renderBoard(); } },
       h("span", { class: "name" }, color && h("span", { class: "dot", style: `--pc:${color}` }), name),
       h("span", { class: "bar", title: STATUSES.map((s) => `${s.label}: ${c[s.key]}`).join(" · ") },
         total ? STATUSES.map((s) => c[s.key] ? h("span", { style: `flex:${c[s.key]};background:var(--s-${s.key})` }) : null) : null),
-      h("span", { class: "sub" }, sub));
+      h("span", { class: "sub" }, sub),
+      costLine(tasks));
   };
-  box.append(item(null, "Todos", all, `${all.en_curso} en curso · ${all.revision} en revisión`, null));
+  box.append(item(null, "Todos", all, `${all.en_curso} en curso · ${all.revision} en revisión`, null, state.projects.flatMap((p) => p.tasks)));
   for (const p of state.projects) {
     const c = counts(p.tasks);
-    box.append(item(p.repo, p.name, c, `${c.en_curso} en curso · ${c.pendiente} pend.${p.updated ? " · " + ago(p.updated) : ""}`, colorOf(p.repo)));
+    box.append(item(p.repo, p.name, c, `${c.en_curso} en curso · ${c.pendiente} pend.${p.updated ? " · " + ago(p.updated) : ""}`, colorOf(p.repo), p.tasks));
   }
 }
 function card(t) {
@@ -1001,6 +1024,7 @@ function openTask(t) {
       t.area && h("span", { class: "pill" }, t.area),
       t.model ? h("span", { class: "pill" }, `modelo ${modelLabel(t.model)} (a mano)`)
         : t.agentModel && t.agent ? h("span", { class: "pill" }, `modelo ${modelLabel(t.agentModel)} (elegido por el PC)`) : null,
+      t.agentCost || t.agentTokens ? h("span", { class: "pill", title: COST_HELP }, `PC: ${money(t.agentCost)}${t.agentTokens ? ` · ${fmtTokens(t.agentTokens)} tokens` : ""}`) : null,
       t.updated && h("span", null, `actualizada ${ago(t.updated)} (${t.updated.toLocaleDateString("es-ES")})`)),
     t.agent === "esperando" && !state.demo ? answerForm(t) : null,
     section("Qué se pidió", t.description ? h("p", null, t.description) : missing("Sin descripción. Añade «description» a la tarea en .board/tasks.yaml.")),

@@ -211,6 +211,8 @@ YAML_RESERVED = {"true", "false", "yes", "no", "on", "off", "y", "n", "null", "~
 
 
 def yaml_value(v):
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return repr(v)   # números (coste, tokens) sin comillas
     v = str(v)
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
         return v
@@ -609,9 +611,38 @@ def open_vscode(cfg, d):
         log(f"No he podido abrir VS Code: {e}")
 
 
+def count_tokens(data):
+    """Tokens de una ejecución de Claude (todos los modelos, subagentes incluidos): (total, salida, leídos de caché)."""
+    mu = data.get("modelUsage")
+    if isinstance(mu, dict) and mu:
+        rows = [r for r in mu.values() if isinstance(r, dict)]
+        keys = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "outputTokens",
+                "cacheReadInputTokens")
+    else:
+        rows = [data.get("usage") or {}]
+        keys = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
+                "output_tokens", "cache_read_input_tokens")
+    n = lambda k: sum(int(r.get(k) or 0) for r in rows)
+    return sum(n(k) for k in keys[:4]), n(keys[4]), n(keys[5])
+
+
+def rate_limits(events):
+    """Último uso de la suscripción que informa Claude Code: {"five_hour": {...}, "seven_day": {...}} o None."""
+    limits = None
+    for e in events:
+        if e.get("type") != "rate_limit_event":
+            continue
+        info = e.get("rate_limit_info") or {}
+        if isinstance(info.get("unifiedWindows"), dict):
+            limits = info["unifiedWindows"]
+        elif info.get("rateLimitType") and info.get("utilization") is not None:
+            limits = {**(limits or {}), info["rateLimitType"]: info}
+    return limits
+
+
 def run_claude(cfg, d, prompt, session=None, model=None):
-    """Lanza Claude Code sin supervisión. Devuelve {ok, text, session, cost}."""
-    args = [cfg["claude"], "-p", prompt, "--output-format", "json", *cfg.get("claude_args", []),
+    """Lanza Claude Code sin supervisión. Devuelve {ok, text, session, cost, tokens, out, cache, limits}."""
+    args = [cfg["claude"], "-p", prompt, "--output-format", "stream-json", "--verbose", *cfg.get("claude_args", []),
             *claude_settings_args(cfg)]
     if model:
         args += ["--model", model]
@@ -621,23 +652,91 @@ def run_claude(cfg, d, prompt, session=None, model=None):
         p = run(args, cwd=d, check=False, timeout=int(cfg["timeout_minutes"]) * 60, env=claude_env(cfg))
     except subprocess.TimeoutExpired:
         return {"ok": False, "text": f"Claude no terminó en {cfg['timeout_minutes']} minutos y lo he parado.",
-                "session": session, "cost": 0.0}
-    out = p.stdout.strip()
-    try:
-        try:
-            data = json.loads(out)
-        except ValueError:
-            data = json.loads(out.splitlines()[-1])
-        if not isinstance(data, dict):
-            raise ValueError
-    except (ValueError, IndexError):
+                "session": session}
+    events = []
+    for line in (p.stdout or "").splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict):
+                events.append(e)
+    data = next((e for e in reversed(events) if e.get("type") == "result"), None)
+    if data is None:
         err = (p.stderr or p.stdout or "").strip()[-1500:]
         return {"ok": False, "text": f"Claude terminó con código {p.returncode} y una salida que no entiendo:\n{err}",
-                "session": session, "cost": 0.0}
+                "session": session}
+    tokens, out, cache = count_tokens(data)
     return {"ok": not data.get("is_error") and p.returncode == 0,
             "text": str(data.get("result") or "").strip() or "Claude terminó sin dejar mensaje.",
             "session": data.get("session_id") or session,
-            "cost": float(data.get("total_cost_usd") or 0)}
+            "cost": float(data.get("total_cost_usd") or 0), "tokens": tokens, "out": out, "cache": cache,
+            "limits": rate_limits(events)}
+
+
+def new_usage():
+    return {"cost": 0.0, "tokens": 0, "out": 0, "cache": 0, "limits": None}
+
+
+def add_usage(use, r):
+    for k in ("cost", "tokens", "out", "cache"):
+        use[k] += r.get(k) or 0
+    if r.get("limits"):
+        use["limits"] = r["limits"]
+
+
+def usage_fields(text, tid, use):
+    """agent_cost y agent_tokens de la tarea, acumulados de todas sus ejecuciones (para los totales del tablero)."""
+    if not use["cost"] and not use["tokens"]:
+        return {}
+    lines, blk = task_in(text, tid)
+
+    def num(k):
+        try:
+            return float(get_field(lines, blk, k) or 0)
+        except ValueError:
+            return 0.0
+    prev = num("agent_cost")
+    if get_field(lines, blk, "agent_cost") is None:   # tarea de antes de llevar la cuenta: el coste de su informe
+        m = re.search(r"coste aproximado: ([\d.]+) USD", get_field(lines, blk, "agent_notes") or "")
+        prev = float(m.group(1)) if m else 0.0
+    return {"agent_cost": round(prev + use["cost"], 4), "agent_tokens": int(num("agent_tokens")) + int(use["tokens"])}
+
+
+def fmt_tokens(n):
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f} M".replace(".", ",")
+    return f"{round(n / 1000)} k" if n >= 1000 else str(n)
+
+
+WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+
+
+def limits_line(limits):
+    """«Uso restante: 5 h 87 % (se renueva a las 11:00) · semana 95 % (se renueva el lunes a las 08:00)»."""
+    parts = []
+    for key, label in (("five_hour", "5 h"), ("seven_day", "semana")):
+        w = (limits or {}).get(key)
+        if not isinstance(w, dict) or w.get("utilization") is None:
+            continue
+        s = f"{label} {max(0, round(100 - float(w['utilization']) * 100))} %"
+        if w.get("resetsAt"):
+            t = datetime.datetime.fromtimestamp(int(w["resetsAt"]))
+            s += f" (se renueva {'' if key == 'five_hour' else 'el ' + WEEKDAYS[t.weekday()] + ' '}a las {t:%H:%M})"
+        parts.append(s)
+    return "Uso restante: " + " · ".join(parts) if parts else ""
+
+
+def usage_summary(use, model=None):
+    """Resumen de una ejecución para el informe y el aviso: modelo, coste, tokens y uso restante."""
+    bits = [f"Modelo: {model}" if model else "",
+            f"coste aproximado: {use['cost']:.2f} USD" if use["cost"] else "",
+            f"tokens: {fmt_tokens(use['tokens'])} ({fmt_tokens(use['out'])} de salida, "
+            f"{fmt_tokens(use['cache'])} leídos de caché)" if use["tokens"] else ""]
+    head = "; ".join(b for b in bits if b)
+    return "\n".join(x for x in ("(" + head + ")" if head else "", limits_line(use["limits"])) if x)
 
 
 def create_pr(cfg, repo, d, base, branch, title, body):
@@ -755,23 +854,25 @@ def save_branch(d, base, tid, what, branch=None):
     return int(git(d, "rev-list", "--count", f"origin/{base}..HEAD").stdout.strip() or 0)
 
 
-def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, questions, plan, note, model):
+def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, questions, plan, note, model, use):
     """Deja las preguntas en la tarea, guarda el avance y espera a que se respondan desde el tablero."""
     if save_branch(d, base, tid, "avance antes de preguntar", branch):
         git(d, "push", "-q", "-u", "origin", branch)
     stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
-    notes = f"{stamp} · Necesito que decidas {'esto' if len(questions) == 1 else 'estas cosas'} para seguir. {note}"[:4000]
+    summary = usage_summary(use, model)
+    notes = (f"{stamp} · Necesito que decidas {'esto' if len(questions) == 1 else 'estas cosas'} para seguir. {note}"
+             + (f"\n\n{summary}" if summary else ""))[:4000]
 
     def changes(text):
         ch = {"agent": "esperando", "agent_session": session, "agent_branch": branch, "agent_model": model,
-              "agent_notes": notes, "agent_request": None, "updated": today()}
+              "agent_notes": notes, "agent_request": None, "updated": today(), **usage_fields(text, tid, use)}
         ch.update(subtasks_change(text, tid, plan, questions))
         return ch
     commit_board(d, default, tid, changes, f"Agente: {tid} espera respuesta")
     log(f"{repo} {tid}: {len(questions)} pregunta(s); espero respuesta")
     notify(cfg, f"{tid} · necesita tu respuesta",
-           f"{repo.split('/')[1]}: {title}\n\n" + "\n".join("• " + q["title"].removeprefix("Decidir: ") for q in questions),
-           kind="pregunta", task=(repo, tid))
+           f"{repo.split('/')[1]}: {title}\n\n" + "\n".join("• " + q["title"].removeprefix("Decidir: ") for q in questions)
+           + (f"\n\n{limits_line(use['limits'])}" if use["limits"] else ""), kind="pregunta", task=(repo, tid))
 
 
 def branch_from_pr(pr):
@@ -788,7 +889,7 @@ def branch_from_pr(pr):
     return (p.stdout.strip() or None) if p.returncode == 0 else None
 
 
-def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, cost, model=None, session=None):
+def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, use, model=None, session=None):
     ahead = save_branch(d, base, tid, "cambios sin commit", branch)
     pr = None
     if ahead:
@@ -796,9 +897,10 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, co
         pr = create_pr(cfg, repo, d, base, branch, f"{tid}: {title}", report)
     else:
         report += "\n\n(No hay cambios: no he abierto pull request.)"
-    if model or cost:
-        report += "\n\n(" + "; ".join(x for x in (f"Modelo: {model}" if model else "",
-                                                 f"coste aproximado: {cost:.2f} USD" if cost else "") if x) + ")"
+    gist = first_lines(report)   # para el aviso, sin el resumen de uso (que va aparte)
+    summary = usage_summary(use, model)
+    if summary:
+        report += "\n\n" + summary
     stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
     notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:4000]
 
@@ -806,7 +908,7 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, co
         keep = bool(pr)   # con pull request se pueden pedir cambios: guardo dónde seguir
         ch = {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": notes,
               "agent_session": session if keep else None, "agent_branch": branch if keep else None,
-              "agent_request": None, "updated": today()}
+              "agent_request": None, "updated": today(), **usage_fields(text, tid, use)}
         if model:
             ch["agent_model"] = model
         ch.update(subtasks_change(text, tid, subs))
@@ -817,14 +919,15 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, co
         # El trabajo ya está en la rama y en el pull request: que un fallo al escribir el informe no lo oculte.
         log(f"{repo} {tid}: no he podido guardar el informe completo ({e}); guardo lo esencial")
         commit_board(d, default, tid,
-                     {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr,
-                      "agent_session": session if pr else None, "agent_branch": branch if pr else None,
-                      "agent_request": None, "updated": today(),
-                      "agent_notes": f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. No he podido "
-                                     "guardar aquí el informe completo: está en el pull request."},
+                     lambda text: {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr,
+                                   "agent_session": session if pr else None, "agent_branch": branch if pr else None,
+                                   "agent_request": None, "updated": today(), **usage_fields(text, tid, use),
+                                   "agent_notes": f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. No he "
+                                                  "podido guardar aquí el informe completo: está en el pull request."},
                      f"Agente: {tid} a revisión")
     notify(cfg, f"{tid} · {'lista para revisar' if ok else 'terminó con problemas'}",
-           f"{repo.split('/')[1]}: {title}\n\n{first_lines(report)}", pr, kind="ok" if ok else "error",
+           f"{repo.split('/')[1]}: {title}\n\n{gist}" + (f"\n\n{summary}" if summary else ""), pr,
+           kind="ok" if ok else "error",
            task=(repo, tid))
 
 
@@ -840,7 +943,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                  f"Agente: {'cambios pedidos en' if request else ('retomo' if resuming else 'empiezo')} {tid}")
     notify(cfg, f"{tid} · el PC {'aplica tus cambios' if request else ('retoma la tarea' if resuming else 'ha empezado')}",
            f"{repo.split('/')[1]}: {title}" + (f"\n\n«{request[:300]}»" if request else ""), kind="inicio", task=(repo, tid))
-    cost = 0.0
+    use = new_usage()
     branch = None
     try:
         git(d, "fetch", "-q", "origin")
@@ -851,10 +954,10 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         if not resuming:
             plan_model = pick_model(cfg, cfg["models"]["plan"])
             r = run_claude(cfg, d, PLAN.format(block=block_text, **fmt), model=plan_model)
-            cost += r["cost"]
+            add_usage(use, r)
             if not r["ok"]:
                 return finish(cfg, repo, d, default, base, branch, tid, title, False,
-                              "Falló el análisis de la tarea: " + r["text"], [], cost, plan_model)
+                              "Falló el análisis de la tarea: " + r["text"], [], use, plan_model)
             data, plan_text = extract_json(r["text"])
             subs, questions = clean_subtasks(data.get("subtareas")), clean_questions(data.get("preguntas"))
             model = manual or pick_model(cfg, data.get("modelo"), cfg["models"]["default"])
@@ -863,7 +966,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                 + (" (fijado a mano)" if manual else ""))
             if questions:
                 return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions,
-                                        subs, plan_text, model)
+                                        subs, plan_text, model, use)
             commit_board(d, default, tid,
                          lambda text: {**subtasks_change(text, tid, subs), **({"agent_model": model} if model else {})},
                          f"Agente: plan de {tid}")
@@ -880,19 +983,20 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         # Al retomar una sesión con --resume se puede cambiar de modelo: el análisis y la implementación van aparte.
         r = run_claude(cfg, d, prompt, session=session, model=model)
         if not r["ok"] and session and "conversation" in r["text"].lower():
+            add_usage(use, r)
             log(f"{repo} {tid}: no puedo retomar la sesión de Claude; empiezo una nueva con todo el contexto")
             r = run_claude(cfg, d, RULES.format(block=current_block(d, default, tid), **fmt) + "\n\n"
                            + (CHANGES_NEW.format(request=request) if request else "") + IMPLEMENT, model=model)
-        cost += r["cost"]
+        add_usage(use, r)
         session = r["session"] or session
         log(f"{repo} {tid}: Claude terminó ({'bien' if r['ok'] else 'con error'})")
         data, report = extract_json(r["text"])
         questions = clean_questions(data.get("preguntas"))
         if r["ok"] and questions:
             return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions, [],
-                                    report, model)
+                                    report, model, use)
         finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report or "Claude terminó sin informe.",
-               clean_subtasks(data.get("subtareas")), cost, model, session)
+               clean_subtasks(data.get("subtareas")), use, model, session)
     except Exception as e:
         log(f"{repo} {tid}: error: {e}\n{traceback.format_exc()}")
         # Guardo la sesión y la rama: desde la ficha se puede «Reintentar donde se quedó» sin empezar de cero.
@@ -901,12 +1005,12 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                 git(d, "push", "-q", "-u", "origin", branch, check=False)
         except Exception as e3:
             log(f"No he podido guardar el avance en la rama: {e3}")
+        failure = (f"El agente falló: {e}" + (f"\n\nEl trabajo hecho está en la rama {branch}." if branch else ""))[:4000]
         try:
             commit_board(d, default, tid,
-                         {"status": "revision", "agent": "error", "agent_session": session, "agent_branch": branch,
-                          "agent_notes": (f"El agente falló: {e}"
-                                          + (f"\n\nEl trabajo hecho está en la rama {branch}." if branch else ""))[:4000],
-                          "updated": today()},
+                         lambda text: {"status": "revision", "agent": "error", "agent_session": session,
+                                       "agent_branch": branch, "updated": today(), **usage_fields(text, tid, use),
+                                       "agent_notes": failure},
                          f"Agente: {tid} falló")
         except Exception as e2:
             log(f"Tampoco he podido marcar el error en el tablero: {e2}")
