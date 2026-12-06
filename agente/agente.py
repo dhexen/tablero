@@ -553,8 +553,10 @@ IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el
   ```json
   {"preguntas": [{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}]}
   ```
-- Si no, tu ÚLTIMO mensaje es el informe para el pull request y el tablero, en español y breve: qué has hecho,
-  qué has comprobado (tests, build), qué decisiones has tomado y qué debería revisar yo. Termínalo con el estado
+- Mientras trabajas, ve contando en una frase o dos qué haces y por qué antes de cada paso importante (el tablero
+  enseña esas frases como «Paso a paso», sin código ni salidas de órdenes).
+- Si no, tu ÚLTIMO mensaje es el resumen para el pull request y el tablero, en español y breve: qué has hecho,
+  qué has comprobado (tests, build), decisiones tomadas, próximos pasos si quedan y qué debería revisar yo. Termínalo con el estado
   de las subtareas (mismos títulos que en el plan) y lo aprendido:
   ```json
   {"subtareas": [{"title": "…", "status": "hecho"}],
@@ -933,6 +935,37 @@ def stop_requested(repo, branch, tid):
     return str(get_field(lines, blk, "agent_stop") or "").lower() in ("true", "yes", "si", "sí", "1")
 
 
+STEPS_SEP = "\n::pasos::\n"
+STEPS_MAX = 6000
+
+
+def narration(events, final):
+    """Lo que Claude va contando entre herramienta y herramienta (sin código ni salidas de órdenes), para la
+    sección «Paso a paso» de la charla. El último texto es el informe final y se omite."""
+    out, stamp = [], time.strftime("%H:%M")
+    texts = [c.get("text") for e in events if e.get("type") == "assistant"
+             for c in (e.get("message") or {}).get("content") or [] if isinstance(c, dict) and c.get("type") == "text"]
+    for t in texts:
+        t = re.sub(r"```.*?```", " ", str(t or ""), flags=re.S)
+        t = " ".join(t.split())
+        if len(t) < 15 or t == final.strip() or t in final:
+            continue
+        out.append(f"{stamp} {t[:280]}")
+    return out
+
+
+def steps_block():
+    """Texto «Paso a paso» acumulado en la tarea actual, listo para pegar al final de una entrada de la charla."""
+    steps = getattr(CURRENT, "steps", None) or []
+    keep, size = [], 0
+    for x in reversed(steps):             # si no caben todos, los más recientes
+        size += len(x) + 1
+        if size > STEPS_MAX:
+            break
+        keep.append(x)
+    return (STEPS_SEP + "\n".join(reversed(keep))) if keep else ""
+
+
 def run_claude(cfg, d, prompt, session=None, model=None):
     """Lanza Claude Code sin supervisión. Devuelve {ok, text, session, cost, tokens, out, cache, limits}."""
     args = [cfg["claude"], "-p", prompt, "--output-format", "stream-json", "--verbose", *cfg.get("claude_args", [])]
@@ -965,6 +998,8 @@ def run_claude(cfg, d, prompt, session=None, model=None):
         return {"ok": False, "text": f"Claude terminó con código {p.returncode} y una salida que no entiendo:\n{err}",
                 "session": session}
     tokens, out, cache = count_tokens(data)
+    if getattr(CURRENT, "task", None):
+        CURRENT.steps = (getattr(CURRENT, "steps", None) or []) + narration(events, str(data.get("result") or ""))
     limits = rate_limits(events)
     if limits:
         publish_usage(cfg, limits)
@@ -1017,7 +1052,7 @@ def add_usage(use, r):
 
 
 HISTORY_SEP = "\n\n---\n\n"
-HISTORY_MAX = 12000
+HISTORY_MAX = 30000
 
 
 def with_history(text, tid, entry):
@@ -1210,7 +1245,7 @@ def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, q
     stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
     summary = usage_summary(use, model)
     notes = (f"{stamp} · Necesito que decidas {'esto' if len(questions) == 1 else 'estas cosas'} para seguir. {note}"
-             + (f"\n\n{summary}" if summary else ""))[:4000]
+             + (f"\n\n{summary}" if summary else ""))[:4000] + steps_block()
 
     def changes(text):
         ch = {"agent": "esperando", "agent_session": session, "agent_branch": branch, "agent_model": model,
@@ -1261,7 +1296,7 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
     if summary:
         report += "\n\n" + summary
     stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
-    notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:4000]
+    notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:4000] + steps_block()
 
     def changes(text):
         keep = bool(pr) or not ok   # para pedir cambios o reintentar donde se quedó
@@ -1302,6 +1337,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
     commit_board(d, default, tid, {"agent": "trabajando", "agent_stop": None, "updated": today()},
                  f"Agente: {'cambios pedidos en' if request else ('retomo' if resuming else 'empiezo')} {tid}")
     CURRENT.task = (repo, default, tid)
+    CURRENT.steps = []
     live_start(repo, tid, title, "cambios pedidos" if request else ("implementación" if resuming else "análisis"))
     publish_live(cfg, force=True)
     notify(cfg, f"{tid} · el PC {'aplica tus cambios' if request else ('retoma la tarea' if resuming else 'ha empezado')}",

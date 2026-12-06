@@ -148,6 +148,9 @@ a{color:var(--accent)}
 .chat{display:flex;flex-direction:column;gap:8px}
 .chat details>summary{cursor:pointer;color:var(--muted);font-size:13px;margin-bottom:8px}
 .chat details .msg{margin-bottom:8px}
+.chat .steps{margin:4px 0 8px}.chat .steps ol{list-style:none;margin:0;padding:0 0 0 10px;border-left:2px solid var(--line,#8884)}
+.chat .steps li{font-size:13px;padding:3px 0 3px 8px;color:var(--muted)}.chat .steps time{font-variant-numeric:tabular-nums;margin-right:8px;opacity:.7}
+.chat .who.sum{margin-top:6px}
 .msg{max-width:92%;border:1px solid var(--line);border-radius:12px;padding:8px 12px}
 .msg .who{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px}
 .msg .txt{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
@@ -1175,9 +1178,16 @@ function chatThread(raw) {
     const first = nl < 0 ? txt : txt.slice(0, nl);
     const head = me ? first.replace(/^Tú · /, "") : (/^(\d{2}\/\d{2} \d{2}:\d{2}) · /.exec(first) || [])[1] || "";
     const body = me ? txt.slice(nl + 1) : txt.replace(/^\d{2}\/\d{2} \d{2}:\d{2} · /, "");
+    /* Lo que el PC fue contando mientras trabajaba va tras una línea «::pasos::»; lo de antes es el resumen. */
+    const [main, stepsRaw] = (nl < 0 && me ? "" : body).split("\n::pasos::\n");
+    const steps = (stepsRaw || "").split("\n").map((x) => x.trim()).filter(Boolean);
     return h("div", { class: `msg ${me ? "me" : "pc"}${last ? " last" : ""}` },
       h("div", { class: "who" }, me ? "Tú" : "PC", head ? h("span", null, ` · ${head}`) : null),
-      h("div", { class: "txt" }, nl < 0 && me ? "" : body));
+      steps.length ? h("details", { class: "steps", open: last },
+        h("summary", null, `Paso a paso (${steps.length})`),
+        h("ol", null, steps.map((x) => { const m = /^(\d{2}:\d{2}) (.*)$/.exec(x); return h("li", null, m ? [h("time", null, m[1]), m[2]] : x); }))) : null,
+      steps.length ? h("div", { class: "who sum" }, "Resumen") : null,
+      h("div", { class: "txt" }, main));
   };
   /* Más nuevo primero: el último mensaje arriba y destacado, los anteriores plegados debajo (también de nuevo a antiguo). */
   const older = entries.slice(0, -1).reverse().map((e) => bubble(e, false));

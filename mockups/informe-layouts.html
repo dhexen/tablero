@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><title>Mockups · layout del informe del PC</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#14161a;--card:#1c1f25;--line:#2c3038;--tx:#e6e8eb;--mu:#8b929c;--ok:#3fb27f;--warn:#e0a63a;--ask:#6aa0ff;--ac:#b6764f}
+*{box-sizing:border-box}body{margin:0;padding:24px;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,sans-serif}
+h1{font-size:20px;margin:0 0 4px}.sub{color:var(--mu);margin:0 0 24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:20px}
+.opt{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.opt>h2{font-size:15px;margin:0 0 2px}.opt>p{color:var(--mu);margin:0 0 12px;font-size:13px}
+.msg{background:#101216;border:1px solid var(--line);border-radius:10px;padding:12px}
+.who{font-size:12px;color:var(--mu);margin-bottom:6px}
+ul{margin:6px 0 0;padding-left:18px}.mu{color:var(--mu)}
+/* A */ .A h4{margin:12px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mu)}.A h4:first-of-type{margin-top:8px}
+/* B */ .B .row{display:grid;grid-template-columns:96px 1fr;gap:10px;padding:8px 0;border-top:1px solid var(--line)}.B .row:first-of-type{border-top:0}.B .k{color:var(--mu);font-size:12px;text-transform:uppercase;letter-spacing:.05em;padding-top:2px}
+/* C */ .C .c{border-left:3px solid var(--c);background:color-mix(in srgb,var(--c) 8%,transparent);border-radius:0 8px 8px 0;padding:8px 12px;margin:8px 0}.C .c b{display:block;color:var(--c);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+/* D */ .D .hd{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px}.D .chip{border:1px solid var(--line);border-radius:99px;padding:2px 10px;font-size:12px}.D .chip.ok{color:var(--ok);border-color:var(--ok)}.D .chip.warn{color:var(--warn);border-color:var(--warn)}
+.D details{border-top:1px solid var(--line);padding:6px 0}.D summary{cursor:pointer;font-weight:600}.D summary span{color:var(--mu);font-weight:400}
+</style>
+<h1>Layout del informe del PC</h1>
+<p class="sub">Cuatro formas de enseñar lo mismo que ahora sale como «- **Autonomía:** …». Dime A, B, C o D (o una mezcla) y lo implemento.</p>
+<div class="grid">
+
+<section class="opt A"><h2>A · Secciones con título</h2><p>Lo más parecido a un documento: títulos pequeños y listas. Simple y limpio.</p>
+<div class="msg"><div class="who">PC · 06/12 14:44</div>
+<b>Terminado.</b> <span class="mu">Prompts con más autonomía y charla acumulada.</span>
+<h4>Hecho</h4><ul><li>Prompts: el agente trabaja sin pedir permiso.</li><li>Historial de informes en la tarea.</li></ul>
+<h4>Comprobado</h4><ul><li><code>agente.py</code> compila · JS con <code>node --check</code></li></ul>
+<h4>Decisiones</h4><ul><li>El modelo lo elige el análisis.</li></ul>
+<h4>Próximos pasos</h4><ul><li>Probar con una tarea real.</li></ul></div></section>
+
+<section class="opt B"><h2>B · Tabla de dos columnas</h2><p>Etiqueta a la izquierda, contenido a la derecha. Se escanea de un vistazo.</p>
+<div class="msg"><div class="who">PC · 06/12 14:44</div>
+<b>Terminado.</b>
+<div class="row"><div class="k">Hecho</div><div>Prompts con más autonomía; historial de informes acumulado.</div></div>
+<div class="row"><div class="k">Comprobado</div><div><code>agente.py</code> compila; JS con <code>node --check</code>.</div></div>
+<div class="row"><div class="k">Decisiones</div><div>El modelo lo elige el análisis, salvo que lo fijes tú.</div></div>
+<div class="row"><div class="k">Próximos</div><div>Probar con una tarea real.</div></div>
+<div class="row"><div class="k">Revisar</div><div>Tareas con «Pedir cambios» dos veces.</div></div></div></section>
+
+<section class="opt C"><h2>C · Bloques de color</h2><p>Cada tipo de contenido con su color: hecho en verde, decisiones en azul, pendiente en ámbar.</p>
+<div class="msg"><div class="who">PC · 06/12 14:44</div><b>Terminado.</b>
+<div class="c" style="--c:var(--ok)"><b>Hecho</b>Prompts con más autonomía; historial acumulado.</div>
+<div class="c" style="--c:var(--ac)"><b>Comprobado</b><code>agente.py</code> compila; JS válido.</div>
+<div class="c" style="--c:var(--ask)"><b>Decisiones</b>El modelo lo elige el análisis.</div>
+<div class="c" style="--c:var(--warn)"><b>Próximos pasos</b>Probar con una tarea real.</div></div></section>
+
+<section class="opt D"><h2>D · Cabecera + secciones plegables</h2><p>Estado en una línea arriba y el detalle plegado: lees lo justo y despliegas lo que te interese.</p>
+<div class="msg"><div class="who">PC · 06/12 14:44</div>
+<div><b>Terminado</b> · 4 subtareas hechas</div>
+<div class="hd"><span class="chip ok">✓ Compila</span><span class="chip warn">Sin probar en real</span><span class="chip">0,21 USD</span><span class="chip">sonnet</span></div>
+<details open><summary>Hecho <span>(2)</span></summary><ul><li>Prompts con más autonomía.</li><li>Historial acumulado.</li></ul></details>
+<details><summary>Decisiones <span>(1)</span></summary><ul><li>El modelo lo elige el análisis.</li></ul></details>
+<details><summary>Próximos pasos <span>(1)</span></summary><ul><li>Probar con una tarea real.</li></ul></details>
+<details><summary>Qué revisar <span>(1)</span></summary><ul><li>Tareas con «Pedir cambios» dos veces.</li></ul></details></div></section>
+</div></html>

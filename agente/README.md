@@ -86,5 +86,5 @@ diff antes de acabar y diagnosticar los fallos en vez de recortar la tarea. Salv
 ## Charla de la tarea
 
 `agent_notes` acumula todos los informes del PC (y lo que pides con «Pedir cambios») separados por una línea `---`,
-hasta unos 12.000 caracteres (se recortan los más antiguos; en el fichero van de antiguo a nuevo). Las entradas tuyas empiezan por `Tú · `. La ficha las
+hasta unos 30.000 caracteres (se recortan los más antiguos; en el fichero van de antiguo a nuevo). Las entradas tuyas empiezan por `Tú · `. La ficha las
 enseña como un hilo de más nuevo a más antiguo: lo último arriba y destacado, lo anterior plegado debajo.
