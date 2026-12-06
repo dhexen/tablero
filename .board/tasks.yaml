@@ -293,3 +293,8 @@ tasks:
         status: hecho
       - title: "Probar con informe largo y revisar el diff"
         status: hecho
+  - id: T-015
+    title: "Mejoras popup"
+    description: "Los popup ahora de las tareas ocupan todo el ancho, pero creo que seria mejor que ocupen lo de antes y que tenga un botón para expandir y entonces ahi si que expandan todo el ancho de pantalla"
+    status: pendiente
+    updated: 2026-12-06
