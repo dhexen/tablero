@@ -80,9 +80,22 @@ tasks:
       - title: Instalarlo en el PC Linux y probar con una tarea real
         status: hecho
   - id: T-006
-    title: "mejoras"
-    description: "Me gustaría que cuando se pida algo en alguno de los proyectos, primero se analice la petición y se divida o no en diferentes subtasks y se actualice la tarea y luego empiece a hacerla"
+    title: El agente analiza la tarea, la divide en subtareas y pregunta desde el tablero
+    description: "Antes de implementar, el agente analiza la petición y escribe las subtareas en la tarea. Si necesita decidir algo, deja preguntas «Decidir: …» con opciones, marca la tarea como esperando respuesta y avisa por ntfy; se responden desde la ficha del tablero y el agente retoma la misma sesión de Claude."
+    why: "Petición del usuario desde el móvil («mejoras»): ver el plan antes de que empiece y poder contestar las dudas de Claude sin estar delante del PC."
     status: en_curso
+    area: agente
     updated: 2026-12-06
-    agent: cola
-
+    subtasks:
+      - title: Averiguar por qué el agente no recogió la tarea tras reiniciar el PC
+        status: en_curso
+      - title: Fase de análisis que escribe las subtareas en tasks.yaml
+        status: pendiente
+      - title: Preguntas con opciones y estado «esperando tu respuesta»
+        status: pendiente
+      - title: Responder desde la ficha del tablero y retomar la sesión de Claude
+        status: pendiente
+      - title: Desplegable de proyecto sin proyecto preelegido
+        status: pendiente
+      - title: Aviso por ntfy cuando el agente arranca (para saber que está vivo tras reiniciar)
+        status: pendiente
