@@ -97,8 +97,26 @@ petición es demasiado grande para esa tarea, el agente crea una tarea aparte en
 la tarea original una subtarea «Ampliado en T-001b: …». Esto vale para todos los repos del tablero: la configuración
 del agente (`config.json`) es única y no hay bloqueos de órdenes por proyecto.
 
-## Informe del PC en la ficha (layout D)
+## Informe del PC en la ficha
 
-El último mensaje se pinta con estado en una línea, chips (modelo y coste) y secciones plegables (la primera abierta).
-Entiende `- **Título:** texto`, `**Título**` y `## Título`; sin secciones, enseña el texto tal cual. Si pides mockups,
-el agente te da directamente la URL de vista previa de la rama (htmlpreview.github.io) para abrirla antes de fusionar.
+La ficha ocupa toda la pantalla: a la izquierda la charla con el PC (lo más ancho) y a la derecha lo que se pidió,
+el motivo, las subtareas, el modelo y «Mover a». En pantallas estrechas pasa a una sola columna.
+
+El último mensaje se pinta con estado en una línea, chips (modelo y coste) y secciones plegables (con pocas secciones,
+todas abiertas). Las secciones son `**Título**`, `## Título` o `- **Hecho:** …` (solo con títulos de informe: Hecho,
+Comprobado, Decisiones, Próximos pasos, Qué revisar…). Dentro entiende Markdown:
+
+- tablas (`| a | b |`), bloques de código con lenguaje, listas anidadas, citas, **negritas**, *cursivas*, `código` y enlaces;
+- gráficos: un bloque ```chart con JSON (`{"type": "bar"|"line", "title", "unit", "data": [{"label", "value"}]}` o
+  `"series": [{"name", "data": […]}]`, hasta 4 series) se dibuja como SVG con leyenda, tooltips y «Ver como tabla».
+  Si el JSON no es válido se enseña como código.
+
+Nunca se inserta HTML del informe (todo se construye con nodos de texto). Si pides mockups, el agente te da
+directamente la URL de vista previa de la rama (htmlpreview.github.io) para abrirla antes de fusionar.
+Los informes pueden llegar a 16.000 caracteres, el «Paso a paso» a 12.000 (cada frase hasta 700) y la charla a 60.000.
+
+## Diferencias reales con VS Code
+
+Mismo binario, mismos permisos, mismo CLAUDE.md, ajustes y skills. Lo que cambia: no hay nadie para contestar a
+mitad de tarea (solo «Decidir: …»), el corte a `timeout_minutes`, y no hay contexto del editor (archivo abierto,
+selección, diagnósticos del IDE). El informe final ya no se pide «breve»: se pide con las mismas explicaciones que en VS Code.
