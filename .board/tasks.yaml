@@ -82,6 +82,7 @@ tasks:
   - id: T-006
     title: "mejoras"
     description: "Me gustaría que cuando se pida algo en alguno de los proyectos, primero se analice la petición y se divida o no en diferentes subtasks y se actualice la tarea y luego empiece a hacerla"
-    status: pendiente
+    status: en_curso
     updated: 2026-12-06
+    agent: cola
 
