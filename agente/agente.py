@@ -526,7 +526,11 @@ Reglas de esta sesión (mandan sobre lo que diga la sección «Tablero de tareas
 - Trabaja con la misma autonomía que en una sesión interactiva de Visual Studio Code: tienes todas las herramientas
   (shell, web, subagentes). Si la tarea implica buscar información, descargar o consultar fuentes, ejecutar el
   proyecto, escribir y lanzar tests o comprobar el resultado, hazlo tú sin pedir permiso. Si te ofreces a hacer
-  algo útil que entra en la tarea, hazlo. Las preguntas solo para decisiones que de verdad no puedes tomar."""
+  algo útil que entra en la tarea, hazlo. Las preguntas solo para decisiones que de verdad no puedes tomar.
+- Usa TODO el arsenal de Claude Code, igual que en VS Code: razona a fondo antes de actuar, las skills disponibles
+  (invócalas con la herramienta Skill cuando encajen), los subagentes (en paralelo para trabajo independiente),
+  búsqueda web, tests, y revisa tu propio trabajo. Si algo falla, diagnostica la causa y búscale otra vía en vez
+  de rendirte o de entregar una versión recortada. Aplican el CLAUDE.md del repo y tus ajustes de usuario."""
 
 PLAN = RULES + """
 
@@ -549,8 +553,11 @@ Explica el plan en pocas líneas y termina el mensaje con este bloque (listas va
 
 IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el plan.
 - Haz commits en esta rama a medida que avances, con mensajes claros en español.
-- Para no gastar de más: si delegas en subagentes, usa model "haiku" para buscar, explorar o leer código y para
-  tareas mecánicas; no lances subagentes para lo que resuelves con pocas llamadas.
+- Delega en subagentes (en paralelo si son independientes) cuando ayude: investigación, exploración amplia, revisión
+  independiente de tu trabajo. Model "haiku" solo para buscar o leer código y tareas mecánicas; para razonar o
+  escribir código, el modelo por defecto. No los lances para lo que resuelves con pocas llamadas.
+- Antes de dar la tarea por acabada, revisa tu diff como lo haría otra persona (puedes usar una skill de revisión o un
+  subagente) y corrige lo que encuentres.
 - Si el proyecto tiene tests o build, ejecútalos antes de acabar y arregla lo que rompas; si no los hay y la
   tarea los justifica, escribe los que hagan falta. Comprueba el resultado real (ejecútalo, mira la salida), no
   des por bueno algo que no has visto funcionar.

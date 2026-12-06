@@ -79,6 +79,10 @@ El agente lanza Claude Code con los mismos permisos que una sesión interactiva 
 shell, web, subagentes, tests. No está limitado a tareas sencillas. Las diferencias con VS Code son que nadie le
 contesta a mitad (solo puede dejar preguntas «Decidir: …») y que corta a los `timeout_minutes`. Los prompts le piden
 hacer la tarea completa (buscar, escribir, probar, comprobar) sin pedir permiso.
+Además usa lo mismo que VS Code: `claude -p` carga el CLAUDE.md del repo, tus ajustes y skills de usuario, y los
+prompts le piden razonar a fondo, invocar skills, delegar en subagentes (en paralelo si procede), revisar su propio
+diff antes de acabar y diagnosticar los fallos en vez de recortar la tarea. Lo único que se mantiene recortado son
+las órdenes de `claude_deny` (push, gh, sudo…) y, salvo que fijes `model` en la tarea, el modelo lo elige el análisis.
 
 ## Charla de la tarea
 
