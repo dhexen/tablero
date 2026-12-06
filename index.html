@@ -310,7 +310,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <h2>Conectar con GitHub</h2>
     <label for="cfg-token">Token de acceso
       <input id="cfg-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
-      <small>Token «fine-grained» sobre tus repos con permiso <b>Contents: Read and write</b> (con <b>Read-only</b> se ve el tablero pero no se pueden crear ni mover tareas) y <b>Pull requests: Read and write</b> (para fusionar el pull request al pasar una tarea a «Hecho»). Para «Añadir proyecto» (crear repos) hace falta en cambio un token clásico con permiso <b>repo</b>. Se guarda solo en este navegador y solo se envía a api.github.com.</small>
+      <small>Token «fine-grained» sobre tus repos con permiso <b>Contents: Read and write</b> (con <b>Read-only</b> se ve el tablero pero no se pueden crear ni mover tareas) y <b>Pull requests: Read and write</b> (para fusionar el pull request al pasar una tarea a «Hecho»). Para crear proyectos nuevos desde aquí: acceso a <b>All repositories</b> y <b>Administration: Read and write</b>. Para «Añadir proyecto» (crear repos) hace falta en cambio un token clásico con permiso <b>repo</b>. Se guarda solo en este navegador y solo se envía a api.github.com.</small>
     </label>
     <label for="cfg-repos">Repos con tablero
       <textarea id="cfg-repos" spellcheck="false" placeholder="usuario/repo-uno&#10;usuario/repo-dos"></textarea>
@@ -342,7 +342,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
       <input id="proj-idea" type="text" maxlength="200" autocomplete="off" placeholder="Por dónde empezar, en una línea">
     </label>
     <label><span><input id="proj-private" type="checkbox" checked> Repositorio privado</span>
-      <small>Crea el repo en tu cuenta de GitHub con un tablero vacío y lo añade aquí. Crear repos exige un token <b>clásico</b> con permiso <b>repo</b>; un token «fine-grained» no puede.</small>
+      <small>Crea el repo en tu cuenta de GitHub con un tablero vacío y lo añade aquí. Tu token «fine-grained» necesita acceso a <b>All repositories</b> y el permiso <b>Administration: Read and write</b> (además de Contents). Un token clásico con permiso <b>repo</b> también vale.</small>
     </label>
     <span class="status" id="proj-status" role="status"></span>
     <div class="row">
@@ -1497,14 +1497,18 @@ El estado del proyecto vive en \`.board/tasks.yaml\`. Es la única fuente de ver
 - Estados válidos: \`pendiente\`, \`en_curso\`, \`revision\`, \`hecho\`. Actualiza \`updated\` en cada cambio.
 `;
 async function putNewFile(repo, token, path, text, message) {
-  const res = await fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
-    method: "PUT", headers: { ...ghHeaders(token, false), "Content-Type": "application/json" },
-    body: JSON.stringify({ message, content: textToB64(text) }),
-  });
-  if (res.status === 422) { // ya existe (auto_init no crea estos ficheros, pero por si acaso): no se pisa
-    return;
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
+      method: "PUT", headers: { ...ghHeaders(token, false), "Content-Type": "application/json" },
+      body: JSON.stringify({ message, content: textToB64(text) }),
+    });
+    if (res.status === 422) return;   // ya existe (auto_init no crea estos ficheros, pero por si acaso): no se pisa
+    if (res.ok) return;
+    // Un repo recién creado puede tardar unos segundos en aceptar escrituras.
+    if ((res.status === 404 || res.status === 409) && attempt < 4) { await new Promise((r) => setTimeout(r, 2000 * attempt)); continue; }
+    if (res.status === 403 || res.status === 404) throw new Error(`El repo ${repo} se ha creado, pero el token no puede escribir en él: dale acceso a «All repositories» (no solo a repos elegidos) y vuelve a intentarlo; añade el repo con «Buscar en todos mis repos» en Configurar.`);
+    throw new Error(`GitHub respondió con el error ${res.status} al subir ${path}.`);
   }
-  if (!res.ok) throw new Error(`GitHub respondió con el error ${res.status} al subir ${path}.`);
 }
 async function createProject(token, name, description, isPrivate, firstTask) {
   let res;
@@ -1515,7 +1519,7 @@ async function createProject(token, name, description, isPrivate, firstTask) {
     });
   } catch (_) { throw new Error("No se pudo conectar con GitHub. Revisa tu conexión."); }
   if (res.status === 401) throw new Error("El token no es válido o ha caducado.");
-  if (res.status === 403 || res.status === 404) throw new Error("Este token no puede crear repos. Hace falta un token clásico con permiso «repo» (los «fine-grained» no pueden); pégalo en Configurar.");
+  if (res.status === 403 || res.status === 404) throw new Error("Este token no puede crear repos. En GitHub, edita el token: acceso a «All repositories» y permiso «Administration: Read and write» (además de Contents). Si generas uno nuevo, pégalo en Configurar.");
   if (res.status === 422) throw new Error("No se pudo crear: ya existe un repo con ese nombre o el nombre no es válido.");
   if (!res.ok) throw new Error(`GitHub respondió con el error ${res.status}.`);
   const repo = (await res.json()).full_name;
