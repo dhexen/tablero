@@ -13,3 +13,5 @@ Tablero kanban de las tareas de tus repos. Cada repo tiene su `.board/tasks.yaml
 **¿Se ve el tema de ntfy en el código?** No. El tema y los tokens están solo en el PC, en `~/.config/tablero-agente/config.json` y `secretos`, nunca en el repo.
 
 **¿Puede el agente borrar mis proyectos?** Claude trabaja sin credenciales de GitHub y con las órdenes peligrosas bloqueadas. El agente solo hace push normal de ramas y del tablero. Lo que limita el daño si alguien entra en el PC o roba el token es el propio token: debe ser *fine-grained*, solo para esos repos, sin permiso de Administration (no puede borrar repos) y con caducidad. Detalles y script para proteger las ramas principales en [agente/README.md](agente/README.md#seguridad).
+
+**Añadir proyecto:** el botón «+ Añadir proyecto» crea un repo nuevo en tu GitHub (con `.board/tasks.yaml` y `CLAUDE.md` iniciales) y lo añade al tablero. Crear repos exige un token **clásico** con permiso `repo`; un token «fine-grained» no puede.
