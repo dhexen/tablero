@@ -150,13 +150,14 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
 .cfg .status{font-size:13px;color:var(--muted);min-height:1.4em}
 .cfg .status.err{color:var(--err-ink)}
 .cfg select{border:1px solid var(--line);border-radius:7px;padding:8px 10px;background:var(--bg);font-size:14px;width:100%}
+.task select.model{border:1px solid var(--line);border-radius:7px;padding:7px 10px;background:var(--bg);font-size:14px;max-width:100%}
 .nt input,.nt textarea,.nt select{font-family:var(--font);font-size:15px}
 .nt textarea{min-height:64px}
 .nt .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .nt .req{color:var(--err-ink)}
 /* En el móvil: campos a 16px para que iOS no haga zoom al escribir, y la ficha a pantalla casi completa. */
 @media (max-width:560px){
-  .nt input,.nt textarea,.nt select{font-size:16px}
+  .nt input,.nt textarea,.nt select,.task select.model{font-size:16px}
   .nt .pair{grid-template-columns:1fr}
   .top .actions{margin-left:0;width:100%}
   .top .actions .btn{flex:1}
@@ -260,6 +261,9 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
         <input id="new-area" type="text" maxlength="40" autocomplete="off" placeholder="opcional">
       </label>
     </div>
+    <label for="new-model">Modelo para el PC
+      <select id="new-model"></select>
+    </label>
     <span class="status" id="new-status" role="status"></span>
     <div class="row">
       <span class="spacer"></span>
@@ -471,6 +475,7 @@ function appendTask(text, fields) {
   block.push(`${f}status: pendiente`);
   if (fields.priority) block.push(`${f}priority: ${fields.priority}`);
   if (fields.area) block.push(`${f}area: ${q(fields.area)}`);
+  if (fields.model) block.push(`${f}model: ${fields.model}`);
   block.push(`${f}updated: ${todayISO()}`);
   lines.splice(at, 0, ...block);
   const hi = lines.findIndex((l) => /^updated:/.test(l));
@@ -606,6 +611,21 @@ async function answerTask(repo, id, answers) {
   }
 }
 
+/* Fija a mano el modelo con el que trabajará el PC (campo `model`; vacío = lo elige el PC). */
+async function setTaskModel(repo, id, model) {
+  for (let attempt = 1; ; attempt++) {
+    const { sha, text } = await fetchBoardFile(repo, config.token);
+    const out = setTaskFields(text, id, { model: model || null, updated: todayISO() });
+    if (out === text) return { text };
+    try {
+      await putBoardFile(repo, config.token, out, sha, `Tablero: modelo de ${id} ${model ? "a " + model : "automático"}`);
+      return { text: out };
+    } catch (e) {
+      if (!e.conflict || attempt >= 3) throw e;
+    }
+  }
+}
+
 async function createTask(repo, fields) {
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
@@ -655,6 +675,8 @@ function parseBoard(text, repo) {
       description: t.description != null ? String(t.description).trim() : "",
       why: t.why != null ? String(t.why).trim() : "",
       agent: fold(t.agent),
+      model: MODELS.some((m) => m.key === fold(t.model)) ? fold(t.model) : "",
+      agentModel: t.agent_model != null ? fold(t.agent_model) : "",
       pr: t.pr != null ? String(t.pr) : "",
       agentNotes: t.agent_notes != null ? String(t.agent_notes).trim() : "",
     };
@@ -799,6 +821,7 @@ function card(t) {
     h("button", { class: "title", type: "button", onclick: () => openTask(t) }, t.title),
     h("div", { class: "foot" },
       agentPill(t),
+      modelPill(t),
       t.pr ? h("a", { class: "pill", href: t.pr, target: "_blank", rel: "noopener" }, "pull request") : null,
       t.priority === "alta" || t.priority === "high" ? h("span", { class: "pill alta" }, "prioridad alta") : null,
       stale ? h("span", { class: "pill stale" }, `parado ${d} días`) : null,
@@ -811,6 +834,21 @@ const AGENT_LABEL = { cola: ["en cola para el PC", ""], trabajando: ["el PC est�
 function agentPill(t) {
   const a = AGENT_LABEL[t.agent];
   return a ? h("span", { class: `pill agent ${a[1]}` }, a[0]) : null;
+}
+/* Modelo de Claude con el que trabaja (o trabajará) el PC. «Automático» = lo elige el análisis de la tarea. */
+const MODELS = [
+  { key: "haiku", label: "Haiku", hint: "barato: cambios pequeños y mecánicos" },
+  { key: "sonnet", label: "Sonnet", hint: "la mayoría de tareas" },
+  { key: "opus", label: "Opus", hint: "caro: diseño, bugs difíciles, refactors grandes" },
+];
+const modelLabel = (k) => (MODELS.find((m) => m.key === k) || { label: k }).label;
+function modelOptions() {
+  return [h("option", { value: "" }, "Automático (lo elige el PC según la tarea)"), ...MODELS.map((m) => h("option", { value: m.key }, `${m.label} · ${m.hint}`))];
+}
+function modelPill(t) {
+  if (t.model) return h("span", { class: "pill", title: "Modelo fijado a mano para el PC" }, modelLabel(t.model));
+  if (t.agentModel && t.agent) return h("span", { class: "pill", title: "Modelo que eligió el PC" }, modelLabel(t.agentModel));
+  return null;
 }
 function subtaskBlock(t) {
   const subs = t.subtasks || [];
@@ -856,6 +894,8 @@ function openTask(t) {
       t.priority === "alta" || t.priority === "high" ? h("span", { class: "pill alta" }, "prioridad alta")
         : t.priority ? h("span", { class: "pill" }, `prioridad ${t.priority}`) : null,
       t.area && h("span", { class: "pill" }, t.area),
+      t.model ? h("span", { class: "pill" }, `modelo ${modelLabel(t.model)} (a mano)`)
+        : t.agentModel && t.agent ? h("span", { class: "pill" }, `modelo ${modelLabel(t.agentModel)} (elegido por el PC)`) : null,
       t.updated && h("span", null, `actualizada ${ago(t.updated)} (${t.updated.toLocaleDateString("es-ES")})`)),
     t.agent === "esperando" && !state.demo ? answerForm(t) : null,
     section("Qué se pidió", t.description ? h("p", null, t.description) : missing("Sin descripción. Añade «description» a la tarea en .board/tasks.yaml.")),
@@ -864,6 +904,8 @@ function openTask(t) {
     t.notes ? section("Notas", h("p", null, t.notes)) : null,
     t.agentNotes || t.pr ? section("Informe del PC", [t.agentNotes ? h("p", null, t.agentNotes) : null,
       t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null]) : null,
+    !state.demo && t.id ? section("Modelo para el PC", h("select", { class: "model", "aria-label": "Modelo para el PC",
+      onchange: (e) => doSetModel(t.repo, t.id, e.target.value) }, modelOptions().map((o) => { if (o.value === t.model) o.selected = true; return o; }))) : null,
     !state.demo && t.id ? section("Mover a", h("div", { class: "move" }, STATUSES.filter((s) => s.key !== t.status).map((s) =>
       h("button", { class: "btn go", type: "button", style: `--sc:var(--s-${s.key})`, onclick: () => { closeTask(); doMove(t.repo, t.id, s.key); } },
         s.key === "en_curso" ? "En curso · lanzar en el PC" : s.label)))) : null));
@@ -995,6 +1037,17 @@ async function doAnswer(repo, id, answers) {
   } catch (e) { toast(e.message); }
 }
 
+async function doSetModel(repo, id, model) {
+  toast(`Guardando el modelo de ${id}…`);
+  try {
+    const r = await setTaskModel(repo, id, model);
+    const i = state.projects.findIndex((p) => p.repo === repo);
+    if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
+    renderAll();
+    toast(model ? `${id} se hará con ${modelLabel(model)}.` : `${id}: el PC elegirá el modelo según la tarea.`);
+  } catch (e) { toast(e.message); }
+}
+
 /* ---------- enlace directo a una tarea (#tarea=usuario/repo:T-001), p. ej. desde el aviso del móvil ---------- */
 let hashHandled = false;
 function openFromHash() {
@@ -1049,6 +1102,7 @@ function openNewTask() {
   sel.value = pick;
   for (const id of ["new-title", "new-desc", "new-why", "new-area"]) $(id).value = "";
   $("new-prio").value = "";
+  $("new-model").replaceChildren(...modelOptions());
   setNewStatus("");
   $("new-save").disabled = false;
   const dlg = $("new-dlg");
@@ -1068,6 +1122,7 @@ $("new-form").addEventListener("submit", async (e) => {
     why: $("new-why").value.trim(),
     priority: $("new-prio").value,
     area: one($("new-area").value),
+    model: $("new-model").value,
   };
   if (!repo) { setNewStatus("Elige el proyecto.", true); $("new-repo").focus(); return; }
   if (!fields.title) { setNewStatus("Falta el título.", true); $("new-title").focus(); return; }
