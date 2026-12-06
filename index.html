@@ -217,6 +217,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <div class="usage" id="usage" aria-label="Uso de la suscripción de Claude"></div>
     <div class="actions">
       <button class="btn primary" id="btn-new" type="button">+ Nueva tarea</button>
+      <button class="btn" id="btn-addproj" type="button">+ Añadir proyecto</button>
       <button class="btn" id="btn-refresh" type="button">Actualizar</button>
       <button class="btn" id="btn-config" type="button">Configurar</button>
     </div>
@@ -239,7 +240,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <h2>Conectar con GitHub</h2>
     <label for="cfg-token">Token de acceso
       <input id="cfg-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
-      <small>Token «fine-grained» sobre tus repos con permiso <b>Contents: Read and write</b> (con <b>Read-only</b> se ve el tablero pero no se pueden crear ni mover tareas) y <b>Pull requests: Read and write</b> (para fusionar el pull request al pasar una tarea a «Hecho»). Se guarda solo en este navegador y solo se envía a api.github.com.</small>
+      <small>Token «fine-grained» sobre tus repos con permiso <b>Contents: Read and write</b> (con <b>Read-only</b> se ve el tablero pero no se pueden crear ni mover tareas) y <b>Pull requests: Read and write</b> (para fusionar el pull request al pasar una tarea a «Hecho»). Para «Añadir proyecto» (crear repos) hace falta en cambio un token clásico con permiso <b>repo</b>. Se guarda solo en este navegador y solo se envía a api.github.com.</small>
     </label>
     <label for="cfg-repos">Repos con tablero
       <textarea id="cfg-repos" spellcheck="false" placeholder="usuario/repo-uno&#10;usuario/repo-dos"></textarea>
@@ -254,6 +255,30 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
       <span class="spacer"></span>
       <button class="btn" type="button" id="cfg-cancel">Cancelar</button>
       <button class="btn primary" type="submit">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="proj-dlg">
+  <form class="cfg nt" id="proj-form">
+    <h2>Añadir proyecto</h2>
+    <label for="proj-name">Nombre del repo <span class="req" aria-hidden="true">*</span>
+      <input id="proj-name" type="text" required maxlength="100" autocomplete="off" spellcheck="false" placeholder="mi-idea">
+    </label>
+    <label for="proj-desc">Descripción
+      <textarea id="proj-desc" rows="2" placeholder="De qué va el proyecto"></textarea>
+    </label>
+    <label for="proj-idea">Primera tarea (opcional)
+      <input id="proj-idea" type="text" maxlength="200" autocomplete="off" placeholder="Por dónde empezar, en una línea">
+    </label>
+    <label><span><input id="proj-private" type="checkbox" checked> Repositorio privado</span>
+      <small>Crea el repo en tu cuenta de GitHub con un tablero vacío y lo añade aquí. Crear repos exige un token <b>clásico</b> con permiso <b>repo</b>; un token «fine-grained» no puede.</small>
+    </label>
+    <span class="status" id="proj-status" role="status"></span>
+    <div class="row">
+      <span class="spacer"></span>
+      <button class="btn" type="button" id="proj-cancel">Cancelar</button>
+      <button class="btn primary" type="submit" id="proj-ok">Crear proyecto</button>
     </div>
   </form>
 </dialog>
@@ -1298,6 +1323,77 @@ $("cfg-form").addEventListener("submit", (e) => {
   config = { token, repos: ok };
   if (!saveConfig()) { setStatus("Este navegador no deja guardar datos; la configuración durará hasta que cierres la pestaña.", true); }
   closeConfig(); refresh();
+});
+
+/* ---------- añadir proyecto (crear repo en GitHub) ---------- */
+const NEW_CLAUDE_MD = (name) => `# ${name}
+
+## Tablero de tareas
+
+El estado del proyecto vive en \`.board/tasks.yaml\`. Es la única fuente de verdad sobre qué está hecho, a medias, pendiente o por revisar.
+
+- Al empezar una sesión, haz \`git pull\` y lee \`.board/tasks.yaml\` antes de proponer trabajo.
+- Al empezar una tarea, ponla en \`status: en_curso\`, con commit y push en ese momento.
+- Cada tarea lleva \`description\` y \`why\`. Al terminar de implementar, ponla en \`status: revision\`, no en \`hecho\`.
+- Estados válidos: \`pendiente\`, \`en_curso\`, \`revision\`, \`hecho\`. Actualiza \`updated\` en cada cambio.
+`;
+async function putNewFile(repo, token, path, text, message) {
+  const res = await fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
+    method: "PUT", headers: { ...ghHeaders(token, false), "Content-Type": "application/json" },
+    body: JSON.stringify({ message, content: textToB64(text) }),
+  });
+  if (res.status === 422) { // ya existe (auto_init no crea estos ficheros, pero por si acaso): no se pisa
+    return;
+  }
+  if (!res.ok) throw new Error(`GitHub respondió con el error ${res.status} al subir ${path}.`);
+}
+async function createProject(token, name, description, isPrivate, firstTask) {
+  let res;
+  try {
+    res = await fetch("https://api.github.com/user/repos", {
+      method: "POST", headers: { ...ghHeaders(token, false), "Content-Type": "application/json" },
+      body: JSON.stringify({ name, description: description || "", private: isPrivate, auto_init: true }),
+    });
+  } catch (_) { throw new Error("No se pudo conectar con GitHub. Revisa tu conexión."); }
+  if (res.status === 401) throw new Error("El token no es válido o ha caducado.");
+  if (res.status === 403 || res.status === 404) throw new Error("Este token no puede crear repos. Hace falta un token clásico con permiso «repo» (los «fine-grained» no pueden); pégalo en Configurar.");
+  if (res.status === 422) throw new Error("No se pudo crear: ya existe un repo con ese nombre o el nombre no es válido.");
+  if (!res.ok) throw new Error(`GitHub respondió con el error ${res.status}.`);
+  const repo = (await res.json()).full_name;
+  const today = todayISO();
+  let yaml = `# Tablero de ${name}. Estados: pendiente, en_curso, revision, hecho.\nupdated: ${today}\ntasks:`;
+  if (firstTask) {
+    yaml += `\n  - id: T-001\n    title: ${JSON.stringify(firstTask)}\n    status: pendiente\n    updated: ${today}`;
+  } else yaml += " []";
+  yaml += "\n";
+  await putNewFile(repo, token, BOARD_PATH, yaml, "Tablero: tasks.yaml inicial");
+  await putNewFile(repo, token, "CLAUDE.md", NEW_CLAUDE_MD(name), "Instrucciones del tablero para Claude");
+  return repo;
+}
+function openAddProject() {
+  if (!config.token) { toast("Primero pega tu token en Configurar."); return; }
+  $("proj-name").value = ""; $("proj-desc").value = ""; $("proj-idea").value = "";
+  $("proj-private").checked = true; $("proj-status").textContent = ""; $("proj-status").className = "status";
+  const dlg = $("proj-dlg");
+  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+}
+function closeAddProject() { const dlg = $("proj-dlg"); if (dlg.open && dlg.close) dlg.close(); else dlg.removeAttribute("open"); }
+$("btn-addproj").addEventListener("click", openAddProject);
+$("proj-cancel").addEventListener("click", closeAddProject);
+$("proj-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("proj-name").value.trim();
+  const st = $("proj-status"), ok = $("proj-ok");
+  if (!/^[A-Za-z0-9._-]+$/.test(name)) { st.textContent = "El nombre solo admite letras, números, punto, guion y guion bajo."; st.className = "status err"; return; }
+  ok.disabled = true; st.className = "status"; st.textContent = "Creando el repo…";
+  try {
+    const repo = await createProject(config.token, name, $("proj-desc").value.trim(), $("proj-private").checked, $("proj-idea").value.trim());
+    if (!config.repos.includes(repo)) config.repos.push(repo);
+    saveConfig();
+    closeAddProject(); refresh();
+    toast(`Proyecto ${repo} creado y añadido al tablero.`);
+  } catch (err) { st.textContent = err.message; st.className = "status err"; }
+  ok.disabled = false;
 });
 
 /* ---------- responder al agente ---------- */
