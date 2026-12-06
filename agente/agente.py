@@ -44,6 +44,17 @@ DEFAULTS = {
     "claude_args": ["--dangerously-skip-permissions"],
     "code": "code",
     "ntfy_topic": "",            # opcional: aviso al móvil vía https://ntfy.sh/<tema>
+    "ntfy_token": "",            # opcional: token de acceso de ntfy (tema protegido); mejor en secretos como NTFY_TOKEN
+    # Lo que Claude no puede hacer aunque trabaje sin permisos (--disallowedTools). El push, los pull requests y
+    # el acceso a GitHub los hace el agente; Claude solo edita y hace commits en local.
+    "claude_deny": [
+        "Bash(git push:*)", "Bash(git remote:*)", "Bash(git config:*)", "Bash(git credential:*)",
+        "Bash(gh:*)", "Bash(sudo:*)", "Bash(su:*)", "Bash(ssh:*)", "Bash(scp:*)",
+        "Bash(rm -rf /*)", "Bash(rm -rf ~*)", "Bash(rm -rf $HOME*)", "Bash(rm -fr /*)", "Bash(rm -fr ~*)",
+        "Bash(*tablero-agente/secretos*)", "Bash(*tablero-agente/config.json*)", "Bash(*printenv*)", "Bash(env)",
+        "Read(~/.config/tablero-agente/**)", "Read(~/.config/gh/**)", "Read(~/.ssh/**)", "Read(~/.git-credentials)",
+        "Edit(~/.config/**)", "Edit(~/.ssh/**)",
+    ],
     "self_update": True,         # hace git pull del repo tablero y se reinicia si hay versión nueva
     "clone_url": "https://github.com/{repo}.git",
     # Modelo de Claude en cada fase, para no gastar de más: el análisis va con uno barato y propone con cuál
@@ -90,6 +101,18 @@ def secrets_env():
                     env[k.strip().removeprefix("export ").strip()] = v.strip().strip('"').strip("'")
     except FileNotFoundError:
         pass
+    return env
+
+
+# Credenciales que el agente usa para git y gh pero que Claude no necesita (y no debe tener a su alcance).
+NO_PARA_CLAUDE = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "NTFY_TOKEN")
+
+
+def claude_env():
+    """Entorno de Claude: el de secretos pero sin los tokens de GitHub ni de ntfy."""
+    env = secrets_env()
+    for k in NO_PARA_CLAUDE:
+        env.pop(k, None)
     return env
 
 
@@ -508,12 +531,14 @@ def open_vscode(cfg, d):
 def run_claude(cfg, d, prompt, session=None, model=None):
     """Lanza Claude Code sin supervisión. Devuelve {ok, text, session, cost}."""
     args = [cfg["claude"], "-p", prompt, "--output-format", "json", *cfg.get("claude_args", [])]
+    if cfg.get("claude_deny"):
+        args += ["--disallowedTools", ",".join(cfg["claude_deny"])]
     if model:
         args += ["--model", model]
     if session:
         args += ["--resume", session]
     try:
-        p = run(args, cwd=d, check=False, timeout=int(cfg["timeout_minutes"]) * 60, env=secrets_env())
+        p = run(args, cwd=d, check=False, timeout=int(cfg["timeout_minutes"]) * 60, env=claude_env())
     except subprocess.TimeoutExpired:
         return {"ok": False, "text": f"Claude no terminó en {cfg['timeout_minutes']} minutos y lo he parado.",
                 "session": session, "cost": 0.0}
@@ -566,10 +591,14 @@ def notify(cfg, title, msg, url=None, kind="ok", task=None):
     actions.append({"action": "view", "label": "Responder" if kind == "pregunta" else "Tablero", "url": board})
     payload = {"topic": topic, "title": title, "message": msg[:1500], "tags": tags, "priority": priority,
                "click": url or board, "actions": actions}
+    headers = {"Content-Type": "application/json"}
+    token = cfg.get("ntfy_token") or os.environ.get("NTFY_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     try:
         req = urllib.request.Request(cfg.get("ntfy_server", "https://ntfy.sh").rstrip("/"),
                                      data=json.dumps(payload).encode("utf-8"), method="POST",
-                                     headers={"Content-Type": "application/json"})
+                                     headers=headers)
         urllib.request.urlopen(req, timeout=15)
         return True
     except Exception as e:  # el aviso no debe tumbar al agente
@@ -882,10 +911,19 @@ def check(cfg):
     say(bool(os.environ.get("GH_TOKEN")) or not shutil.which("gh"),
         "GH_TOKEN en secretos (git puede autenticarse sin el llavero)" if os.environ.get("GH_TOKEN") else
         f"Falta GH_TOKEN en {SECRETS_PATH}: tras reiniciar sin iniciar sesión, git no podrá acceder a GitHub")
+    topic = cfg.get("ntfy_topic") or ""
+    if topic:
+        weak = len(topic) < 16 or topic.isalpha() or topic.lower() in ("tablero", "agente", "tablero-agente")
+        say(not weak or bool(cfg.get("ntfy_token") or os.environ.get("NTFY_TOKEN")),
+            "ntfy_topic difícil de adivinar" if not weak else
+            "ntfy_topic fácil de adivinar: cualquiera podría leer tus avisos. Usa un tema largo y aleatorio "
+            "(p. ej. «openssl rand -hex 12») o un tema protegido con ntfy_token")
+    say(bool(cfg.get("claude_deny")), "Claude se lanza sin GH_TOKEN ni NTFY_TOKEN y con "
+        f"{len(cfg.get('claude_deny') or [])} órdenes/rutas bloqueadas (claude_deny)")
     if shutil.which(cfg["claude"]):
         try:
             p = run([cfg["claude"], "-p", "Responde solo: OK", "--output-format", "json"], check=False, timeout=180,
-                    env=secrets_env(), cwd=os.path.expanduser("~"))
+                    env=claude_env(), cwd=os.path.expanduser("~"))
             try:
                 data = json.loads(p.stdout.strip())
             except ValueError:
