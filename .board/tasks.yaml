@@ -104,11 +104,9 @@ tasks:
   - id: T-007
     title: "Seguridad"
     description: "Hay un problema que me preocupa y es la seguridad.\nEste tablero es publico y todo el mundo lo puede ver? Si es asi, se debería proteger con contraseña. Además si alguien accede al codigo puede ver que hay un envio ntfy y saber que suscripcion tiene? Si es así, debería estar oculto o encriptado y también me preocupa que el pc tenga permisos para todo como hemos dado, porque si alguien entra sin permiso podría borrar todos los proyectos, cierto?"
-    status: revision
+    status: en_curso
     updated: 2026-12-06
-    agent: error
-    agent_session: "618418da-22ae-48ac-a81e-c290942767ce"
-    agent_branch: agente/t-007-seguridad
+    agent: cola
     agent_notes: "El agente falló: No he sabido actualizar T-007 en .board/tasks.yaml sin estropearlo."
     subtasks:
       - title: "Decidir: contraseña en el tablero"
