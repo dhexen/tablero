@@ -493,6 +493,30 @@ subtareas «Decidir» con `answer` son mis respuestas:
 
 """
 
+CHANGES = """Te pido cambios en la tarea {tid}, sobre lo que ya hiciste en esta rama ({branch}). Sigue en la misma rama:
+el pull request se actualizará solo. Esto es lo que quiero que cambies:
+
+> {request}
+
+Así está ahora la tarea:
+
+```yaml
+{block}
+```
+
+En las instrucciones de abajo, «la tarea» son estos cambios.
+
+"""
+
+CHANGES_NEW = """En esta rama ya hay trabajo hecho para la tarea (míralo con git log y git diff contra la rama base).
+Te pido cambios sobre ese trabajo. Sigue en la misma rama: el pull request se actualizará solo. Esto es lo que quiero:
+
+> {request}
+
+En las instrucciones de abajo, «la tarea» son estos cambios.
+
+"""
+
 SUB_STATUSES = ("pendiente", "en_curso", "revision", "hecho")
 
 
@@ -619,6 +643,13 @@ def run_claude(cfg, d, prompt, session=None, model=None):
 def create_pr(cfg, repo, d, base, branch, title, body):
     gh = shutil.which("gh")
     if gh:
+        # Si la rama ya tiene un pull request abierto (p. ej. tras «Pedir cambios»), se reutiliza y se comenta.
+        p = run([gh, "pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "url",
+                 "-q", ".[0].url"], cwd=d, check=False)
+        url = (p.stdout or "").strip()
+        if p.returncode == 0 and url.startswith("http"):
+            run([gh, "pr", "comment", url, "--body-file", "-"], cwd=d, check=False, input=body)
+            return url
         p = run([gh, "pr", "create", "--repo", repo, "--base", base, "--head", branch, "--title", title,
                  "--body-file", "-"], cwd=d, check=False, input=body)
         url = (p.stdout or "").strip().splitlines()[-1:] or [""]
@@ -733,7 +764,7 @@ def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, q
 
     def changes(text):
         ch = {"agent": "esperando", "agent_session": session, "agent_branch": branch, "agent_model": model,
-              "agent_notes": notes, "updated": today()}
+              "agent_notes": notes, "agent_request": None, "updated": today()}
         ch.update(subtasks_change(text, tid, plan, questions))
         return ch
     commit_board(d, default, tid, changes, f"Agente: {tid} espera respuesta")
@@ -743,7 +774,21 @@ def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, q
            kind="pregunta", task=(repo, tid))
 
 
-def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, cost, model=None):
+def branch_from_pr(pr):
+    """Rama de un pull request (para «Pedir cambios» en tareas de antes de que el agente guardase la rama)."""
+    m = re.search(r"/compare/[^.]+\.\.\.([^?#]+)", pr or "")
+    if m:
+        return m.group(1)
+    m = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)", pr or "")
+    gh = shutil.which("gh")
+    if not m or not gh:
+        return None
+    p = run([gh, "pr", "view", m.group(2), "--repo", m.group(1), "--json", "headRefName", "-q", ".headRefName"],
+            check=False)
+    return (p.stdout.strip() or None) if p.returncode == 0 else None
+
+
+def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, cost, model=None, session=None):
     ahead = save_branch(d, base, tid, "cambios sin commit", branch)
     pr = None
     if ahead:
@@ -758,8 +803,10 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, co
     notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:4000]
 
     def changes(text):
+        keep = bool(pr)   # con pull request se pueden pedir cambios: guardo dónde seguir
         ch = {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": notes,
-              "agent_session": None, "agent_branch": None, "updated": today()}
+              "agent_session": session if keep else None, "agent_branch": branch if keep else None,
+              "agent_request": None, "updated": today()}
         if model:
             ch["agent_model"] = model
         ch.update(subtasks_change(text, tid, subs))
@@ -770,8 +817,9 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, co
         # El trabajo ya está en la rama y en el pull request: que un fallo al escribir el informe no lo oculte.
         log(f"{repo} {tid}: no he podido guardar el informe completo ({e}); guardo lo esencial")
         commit_board(d, default, tid,
-                     {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_session": None,
-                      "agent_branch": None, "updated": today(),
+                     {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr,
+                      "agent_session": session if pr else None, "agent_branch": branch if pr else None,
+                      "agent_request": None, "updated": today(),
                       "agent_notes": f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. No he podido "
                                      "guardar aquí el informe completo: está en el pull request."},
                      f"Agente: {tid} a revisión")
@@ -783,17 +831,20 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, co
 def process(cfg, repo, d, default, tid, block_text, title, fields):
     base = cfg["bases"].get(repo, default)
     session = fields.get("agent_session") or None
-    resuming = bool(session)
-    log(f"{repo} {tid}: {'retomo' if resuming else 'empiezo'} «{title}» (rama base {base})")
+    request = (fields.get("agent_request") or "").strip()     # «Pedir cambios al PC» desde el tablero
+    work_branch = fields.get("agent_branch") or (branch_from_pr(fields.get("pr")) if request else None)
+    resuming = bool(session) or bool(request and work_branch)
+    verb = "aplica los cambios que pediste en" if request else ("retoma" if resuming else "empieza")
+    log(f"{repo} {tid}: {verb} «{title}» (rama base {base})")
     commit_board(d, default, tid, {"agent": "trabajando", "updated": today()},
-                 f"Agente: {'retomo' if resuming else 'empiezo'} {tid}")
-    notify(cfg, f"{tid} · el PC {'retoma la tarea' if resuming else 'ha empezado'}", f"{repo.split('/')[1]}: {title}",
-           kind="inicio", task=(repo, tid))
+                 f"Agente: {'cambios pedidos en' if request else ('retomo' if resuming else 'empiezo')} {tid}")
+    notify(cfg, f"{tid} · el PC {'aplica tus cambios' if request else ('retoma la tarea' if resuming else 'ha empezado')}",
+           f"{repo.split('/')[1]}: {title}" + (f"\n\n«{request[:300]}»" if request else ""), kind="inicio", task=(repo, tid))
     cost = 0.0
     branch = None
     try:
         git(d, "fetch", "-q", "origin")
-        branch = checkout_work_branch(d, base, tid, title, fields.get("agent_branch") if resuming else None)
+        branch = checkout_work_branch(d, base, tid, title, work_branch if resuming else None)
         open_vscode(cfg, d)
         fmt = {"repo": repo, "branch": branch, "base": base, "tid": tid}
         manual = pick_model(cfg, fields.get("model"))   # fijado a mano desde el tablero: manda
@@ -819,13 +870,19 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             session, prompt = r["session"], IMPLEMENT
         else:
             model = manual or pick_model(cfg, fields.get("agent_model"), cfg["models"]["default"])
-            prompt = ANSWERED.format(tid=tid, block=current_block(d, default, tid)) + IMPLEMENT
+            if request and session:
+                prompt = CHANGES.format(tid=tid, branch=branch, request=request, block=current_block(d, default, tid)) + IMPLEMENT
+            elif request:   # tarea de antes de guardar la sesión: conversación nueva sobre su rama
+                prompt = (RULES.format(block=current_block(d, default, tid), **fmt) + "\n\n"
+                          + CHANGES_NEW.format(request=request) + IMPLEMENT)
+            else:
+                prompt = ANSWERED.format(tid=tid, block=current_block(d, default, tid)) + IMPLEMENT
         # Al retomar una sesión con --resume se puede cambiar de modelo: el análisis y la implementación van aparte.
         r = run_claude(cfg, d, prompt, session=session, model=model)
         if not r["ok"] and session and "conversation" in r["text"].lower():
             log(f"{repo} {tid}: no puedo retomar la sesión de Claude; empiezo una nueva con todo el contexto")
-            r = run_claude(cfg, d, RULES.format(block=current_block(d, default, tid), **fmt) + "\n\n" + IMPLEMENT,
-                           model=model)
+            r = run_claude(cfg, d, RULES.format(block=current_block(d, default, tid), **fmt) + "\n\n"
+                           + (CHANGES_NEW.format(request=request) if request else "") + IMPLEMENT, model=model)
         cost += r["cost"]
         session = r["session"] or session
         log(f"{repo} {tid}: Claude terminó ({'bien' if r['ok'] else 'con error'})")
@@ -835,7 +892,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions, [],
                                     report, model)
         finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report or "Claude terminó sin informe.",
-               clean_subtasks(data.get("subtareas")), cost, model)
+               clean_subtasks(data.get("subtareas")), cost, model, session)
     except Exception as e:
         log(f"{repo} {tid}: error: {e}\n{traceback.format_exc()}")
         # Guardo la sesión y la rama: desde la ficha se puede «Reintentar donde se quedó» sin empezar de cero.
@@ -873,7 +930,8 @@ def scan(cfg, wanted):
             for b in task_blocks(lines):
                 if (get_field(lines, b, "agent") or "").lower() == wanted:
                     block = "\n".join(l[b["F"] - 2:] for l in lines[b["start"]:b["end"]])
-                    fields = {k: get_field(lines, b, k) for k in ("agent_session", "agent_branch", "agent_model", "model")}
+                    fields = {k: get_field(lines, b, k)
+                              for k in ("agent_session", "agent_branch", "agent_model", "model", "agent_request", "pr")}
                     return repo, d, default, b["id"], block, get_field(lines, b, "title") or b["id"], fields
         except Exception as e:
             log(f"{repo}: no he podido leerlo: {e}")

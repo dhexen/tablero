@@ -38,6 +38,7 @@ Para no gastar tokens de más, cada fase usa el modelo justo:
 - Configuración: `~/.config/tablero-agente/config.json` (repos, ramas base, tiempo máximo, aviso por ntfy, modelos). Tras cambiarla: `systemctl --user restart tablero-agente`.
 - Probar el aviso al móvil: `python3 ~/tablero/agente/agente.py --probar-aviso` (necesita `ntfy_topic` en la configuración y la app ntfy suscrita a ese tema).
 - Carpetas locales que algún repo usa con una ruta relativa (p. ej. `../rpg-books`): añádelas en `links` de la configuración, `{"rpg-books": "~/Documentos/proyecto/rol/rpg-books"}`, y el agente crea el enlace junto a sus copias de los repos al arrancar.
+- Pedir cambios: en una tarea en revisión con pull request, la ficha del tablero tiene «Pedir cambios al PC». El agente sigue en la misma rama y conversación de Claude, y actualiza el mismo pull request.
 - Se actualiza solo: cada 10 minutos hace `git pull` de este repo y se reinicia si hay versión nueva.
 
 ## Seguridad

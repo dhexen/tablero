@@ -584,7 +584,7 @@ async function moveTask(repo, id, to) {
     const changes = { status: to, updated: todayISO() };
     let queued = false;
     // Pasarla a «en curso» desde el tablero = encargársela al PC.
-    const forget = { agent_session: null, agent_branch: null };
+    const forget = { agent_session: null, agent_branch: null, agent_request: null };
     if (to === "en_curso" && from !== "en_curso") { Object.assign(changes, { agent: "cola" }, forget); queued = true; }
     else if (to !== "en_curso" && (agent === "cola" || agent === "esperando")) Object.assign(changes, { agent: null }, forget);   // sacarla de la cola
     if (from === to && !queued) return { text, queued, unchanged: true };
@@ -632,6 +632,45 @@ async function doRetry(repo, id, hint) {
     renderAll();
     toast(`${id} en cola: el PC seguirá donde lo dejó en un minuto o dos.`);
   } catch (e) { toast(e.message); }
+}
+
+/* Pedir cambios al PC sobre una tarea en revisión: misma rama, mismo pull request y, si
+   está guardada, la misma conversación de Claude. */
+async function requestChanges(repo, id, request) {
+  for (let attempt = 1; ; attempt++) {
+    const { sha, text } = await fetchBoardFile(repo, config.token);
+    const doc = jsyaml.load(text);
+    const t = (doc.tasks || []).find((x) => x && String(x.id) === id);
+    if (!t) throw new Error(`La tarea ${id} ya no está en ${repo}.`);
+    const out = setTaskFields(text, id, { status: "en_curso", agent: "cola", agent_request: request, updated: todayISO() });
+    try {
+      await putBoardFile(repo, config.token, out, sha, `Tablero: cambios pedidos en ${id} (en cola para el PC)`);
+      return { text: out };
+    } catch (e) {
+      if (!e.conflict || attempt >= 3) throw e;
+    }
+  }
+}
+async function doRequestChanges(repo, id, request) {
+  toast(`Enviando los cambios para ${id}…`);
+  try {
+    const r = await requestChanges(repo, id, request);
+    const i = state.projects.findIndex((p) => p.repo === repo);
+    if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
+    renderAll();
+    toast(`${id} en cola: el PC aplicará tus cambios en el mismo pull request en un minuto o dos.`);
+  } catch (e) { toast(e.message); }
+}
+function changesForm(t) {
+  const box = h("textarea", { rows: "3", placeholder: "Qué quieres que cambie. Ej.: «Ahora tienes ../rpg-books: comprueba la lista contra los libros»" });
+  const err = h("span", { class: "err", role: "alert" });
+  return h("section", null, h("h3", null, "Pedir cambios al PC"),
+    h("div", { class: "fail" },
+      h("div", { class: "opt col" },
+        h("label", null, t.agentSession ? "Sigue la misma conversación, en la misma rama; el pull request se actualiza solo." : "Trabaja sobre la misma rama; el pull request se actualiza solo.", box),
+        h("div", { class: "opt" },
+          h("button", { class: "btn primary", type: "button", onclick: () => { const v = box.value.trim(); if (!v) { err.textContent = "Escribe qué quieres que cambie."; box.focus(); return; } closeTask(); doRequestChanges(t.repo, t.id, v); } }, "Pedir cambios"),
+          err))));
 }
 
 async function dismissError(repo, id) {
@@ -744,6 +783,7 @@ function parseBoard(text, repo) {
       agentNotes: t.agent_notes != null ? String(t.agent_notes).trim() : "",
       agentSession: t.agent_session != null ? String(t.agent_session) : "",
       agentBranch: t.agent_branch != null ? String(t.agent_branch) : "",
+      agentRequest: t.agent_request != null ? String(t.agent_request) : "",
     };
   });
   const latest = tasks.reduce((m, t) => (t.updated && (!m || t.updated > m) ? t.updated : m), null);
@@ -967,11 +1007,13 @@ function openTask(t) {
     section("Por qué", t.why ? h("p", null, t.why) : missing("No consta el motivo.")),
     subs.length ? section("Subtareas", [h("div", { class: "subsum" }, subtaskSummary(subs, done, openDecisions)), h("div", { class: "subs" }, subtaskList(subs))]) : null,
     t.notes ? section("Notas", h("p", null, t.notes)) : null,
+    t.agentRequest ? section("Cambios que has pedido", h("p", null, t.agentRequest)) : null,
     t.agentNotes || t.pr ? section("Informe del PC", [t.agentNotes ? h("p", null, t.agentNotes) : null,
       t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null]) : null,
     !state.demo && t.id ? section("Modelo para el PC", h("select", { class: "model", "aria-label": "Modelo para el PC",
       onchange: (e) => doSetModel(t.repo, t.id, e.target.value) }, modelOptions().map((o) => { if (o.value === t.model) o.selected = true; return o; }))) : null,
     !state.demo && t.id && t.agent === "error" ? errorOptions(t) : null,
+    !state.demo && t.id && t.status === "revision" && t.agent !== "error" && (t.pr || t.agentBranch) ? changesForm(t) : null,
     !state.demo && t.id ? section("Mover a", h("div", { class: "move" }, STATUSES.filter((s) => s.key !== t.status).map((s) =>
       h("button", { class: "btn go", type: "button", style: `--sc:var(--s-${s.key})`, onclick: () => { closeTask(); doMove(t.repo, t.id, s.key); } },
         s.key === "en_curso" ? (t.agent === "error" ? "En curso · empezar de cero" : "En curso · lanzar en el PC") : s.label)))) : null));
