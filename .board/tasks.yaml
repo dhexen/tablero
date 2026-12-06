@@ -111,4 +111,4 @@ tasks:
     description: "Me gustaría que en todos los proyectos se elija el modelo correcto para hacer cada tarea para no gastar tokens innecesarios."
     status: en_curso
     updated: 2026-12-06
-    agent: cola
+    agent: trabajando
