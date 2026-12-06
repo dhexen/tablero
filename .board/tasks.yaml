@@ -275,3 +275,17 @@ tasks:
     status: en_curso
     updated: 2026-12-06
     agent: trabajando
+    agent_model: sonnet
+    subtasks:
+      - title: "Prompts del agente: informe completo en Markdown"
+        status: pendiente
+      - title: "Renderizador Markdown con tablas y código"
+        status: pendiente
+      - title: "Gráficos SVG desde bloques chart"
+        status: pendiente
+      - title: "Ficha a pantalla completa con nuevo layout"
+        status: pendiente
+      - title: "Paso a paso más completo y README"
+        status: pendiente
+      - title: "Probar con informe largo y revisar el diff"
+        status: pendiente
