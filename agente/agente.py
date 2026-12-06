@@ -148,9 +148,60 @@ def get_field(lines, blk, key):
     return None
 
 
+YAML_RESERVED = {"true", "false", "yes", "no", "on", "off", "y", "n", "null", "~"}
+
+
 def yaml_value(v):
     v = str(v)
-    return v if re.fullmatch(r"[\w./:-]+", v) and not v.startswith(("http", "-")) else json.dumps(v, ensure_ascii=False)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+        return v
+    plain = re.fullmatch(r"[A-Za-z_][\w./:-]*", v) and v.lower() not in YAML_RESERVED and not v.startswith("http")
+    return v if plain else json.dumps(v, ensure_ascii=False)
+
+
+def render_items(items, F):
+    """Líneas YAML de una lista de subtareas (sin la cabecera), con sangría de campo F."""
+    out = []
+    for it in items:
+        pairs = [(k, v) for k, v in it.items() if v not in (None, "", [])]
+        for n, (k, v) in enumerate(pairs):
+            val = json.dumps(v, ensure_ascii=False) if isinstance(v, list) else yaml_value(v)
+            out.append(" " * (F + 2) + ("- " if n == 0 else "  ") + f"{k}: {val}")
+    return out
+
+
+def parse_subtasks(lines, blk):
+    """Subtareas de una tarea leídas como texto. None si tienen un formato que no sé reescribir sin perder nada."""
+    F = blk["F"]
+    pat = re.compile(r"^ {%d}subtasks:\s*(\[\s*\])?\s*$" % F)
+    at = next((j for j in range(blk["start"] + 1, blk["end"]) if pat.match(lines[j])), -1)
+    if at < 0:
+        return []
+    items = []
+    for j in range(at + 1, blk["end"]):
+        line = lines[j]
+        if not line.strip():
+            continue
+        if indent(line) <= F:
+            break
+        m = re.match(r"^ {%d}- (\w+):(.*)$" % (F + 2), line)
+        if m:
+            items.append({})
+        else:
+            m = re.match(r"^ {%d}(\w+):(.*)$" % (F + 4), line)
+            if not m or not items:
+                return None
+        key, val = m.group(1), m.group(2).strip()
+        if val in ("|", ">", "|-", ">-", "|+", ">+"):
+            return None
+        if val.startswith("["):
+            try:
+                items[-1][key] = json.loads(val)
+                continue
+            except ValueError:
+                return None
+        items[-1][key] = unquote(val)
+    return items
 
 
 def set_fields(text, tid, changes):
@@ -166,7 +217,23 @@ def set_fields(text, tid, changes):
     for key, val in changes.items():
         pat = re.compile(r"^ {%d}%s:" % (F, re.escape(key)))
         at = next((j for j in range(start + 1, end) if pat.match(lines[j])), -1)
-        new = [] if val is None else [" " * F + f"{key}: {yaml_value(val)}"]
+        append = isinstance(val, tuple) and val[0] == "append"   # ("append", [items]): añadir a la lista
+        if append and at >= 0 and not re.search(r"\[\s*\]\s*$", lines[at]):
+            k = at + 1
+            while k < end and (not lines[k].strip() or indent(lines[k]) > F):
+                k += 1
+            while k > at + 1 and not lines[k - 1].strip():
+                k -= 1
+            new = render_items(val[1], F)
+            lines[k:k] = new
+            end += len(new)
+            continue
+        if append:
+            val = val[1]
+        if isinstance(val, list):
+            new = [" " * F + f"{key}:"] + render_items(val, F) if val else []
+        else:
+            new = [] if val is None else [" " * F + f"{key}: {yaml_value(val)}"]
         if at >= 0:
             k = at + 1
             while k < end and (not lines[k].strip() or indent(lines[k]) > F):
@@ -179,7 +246,7 @@ def set_fields(text, tid, changes):
             sub = re.compile(r"^ {%d}subtasks:" % F)
             pos = next((j for j in range(start + 1, end) if sub.match(lines[j])), end)
             lines[pos:pos] = new
-            end += 1
+            end += len(new)
     ti = next((i for i, l in enumerate(lines) if re.match(r"^tasks:", l)), len(lines))
     for i in range(ti):
         if re.match(r"^updated:", lines[i]):
@@ -188,8 +255,13 @@ def set_fields(text, tid, changes):
     # comprobación: la tarea sigue ahí con los valores nuevos (y con PyYAML, si está, que el YAML es válido)
     check_lines = out.split(eol) if eol == "\r\n" else out.split("\n")
     nb = next((b for b in task_blocks(check_lines) if b["id"] == tid), None)
-    if not nb or any(get_field(check_lines, nb, k) != (None if v is None else str(v)) for k, v in changes.items()):
+    scalars = {k: v for k, v in changes.items() if not isinstance(v, (list, tuple))}
+    if not nb or any(get_field(check_lines, nb, k) != (None if v is None else str(v)) for k, v in scalars.items()):
         raise RuntimeError(f"No he sabido actualizar {tid} en {BOARD} sin estropearlo.")
+    if isinstance(changes.get("subtasks"), list):
+        got = parse_subtasks(check_lines, nb)
+        if got is None or [x.get("title") for x in got] != [x.get("title") for x in changes["subtasks"]]:
+            raise RuntimeError(f"No he sabido escribir las subtareas de {tid} sin estropearlas.")
     try:
         import yaml  # opcional
         if len(yaml.safe_load(out)["tasks"]) != len(yaml.safe_load(text)["tasks"]):
@@ -240,7 +312,12 @@ def commit_board(d, branch, tid, changes, message):
         path = os.path.join(d, BOARD)
         with open(path, encoding="utf-8", newline="") as f:
             text = f.read()
-        out = set_fields(text, tid, changes)
+        ch = changes(text) if callable(changes) else changes
+        if not ch:
+            return
+        out = set_fields(text, tid, ch)
+        if out == text:
+            return
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(out)
         git(d, "add", BOARD)
@@ -266,24 +343,138 @@ def slug(s):
 # ---------------------------------------------------------------------------
 # Una tarea
 # ---------------------------------------------------------------------------
-PROMPT = """Estás trabajando SIN SUPERVISIÓN en el repo {repo}, en la rama {branch} (sale de {base}).
-Nadie va a contestar preguntas: toma decisiones razonables y anótalas en el informe final.
+RULES = """Estás trabajando SIN SUPERVISIÓN en el repo {repo}, en la rama {branch} (sale de {base}).
+Nadie está mirando la pantalla: no uses herramientas para preguntar. Si necesitas que decida yo, sigue las
+instrucciones de abajo para dejarme preguntas; las responderé desde el tablero.
 
-Tarea {tid} del tablero, tal como está en .board/tasks.yaml:
+Tarea {tid} del tablero, tal como está ahora en .board/tasks.yaml:
 
 ```yaml
 {block}
 ```
 
 Reglas de esta sesión (mandan sobre lo que diga la sección «Tablero de tareas» del CLAUDE.md):
-- No edites .board/tasks.yaml ni cambies de rama: el estado de la tarea lo actualiza el agente.
-- No hagas push ni abras pull requests: lo hace el agente cuando acabes.
+- No edites .board/tasks.yaml ni cambies de rama: la tarea y sus subtareas las actualiza el agente.
+- No hagas push ni abras pull requests: lo hace el agente.
+- Las subtareas «Decidir: …» con `answer` son decisiones que ya he tomado: síguelas."""
+
+PLAN = RULES + """
+
+FASE 1 · ANÁLISIS. Todavía no cambies ningún archivo.
+Lee la tarea y el código que haga falta y decide cómo abordarla:
+- Si tiene varios pasos, divídela en subtareas (entre 2 y 7, títulos cortos de una línea). Si es sencilla, no hace
+  falta. Si la tarea ya tiene subtareas, consérvalas (mismos títulos y estado) y añade solo las que falten.
+- Pregunta SOLO si hay una decisión que cambia de verdad el resultado y que no puedes deducir del código ni de la
+  tarea. Cada pregunta con 2-4 opciones concretas. Si puedes decidir tú de forma razonable, decide y no preguntes.
+
+Explica el plan en pocas líneas y termina el mensaje con este bloque (listas vacías si no hay):
+```json
+{{"subtareas": [{{"title": "…", "status": "pendiente"}}], "preguntas": [{{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}}]}}
+```"""
+
+IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el plan.
 - Haz commits en esta rama a medida que avances, con mensajes claros en español.
 - Si el proyecto tiene tests o build, ejecútalos antes de acabar y arregla lo que rompas.
-- Si no puedes terminar, deja hecho y con commit lo que puedas, y explica qué falta.
+- Si te bloquea una decisión que solo puedo tomar yo, deja hecho y con commit lo que puedas y termina con:
+  ```json
+  {"preguntas": [{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}]}
+  ```
+- Si no, tu ÚLTIMO mensaje es el informe para el pull request y el tablero, en español y breve: qué has hecho,
+  qué has comprobado (tests, build), qué decisiones has tomado y qué debería revisar yo. Termínalo con el estado
+  de las subtareas (mismos títulos que en el plan):
+  ```json
+  {"subtareas": [{"title": "…", "status": "hecho"}]}
+  ```"""
 
-Al terminar, tu ÚLTIMO mensaje es el informe para el pull request y el tablero, en español y breve:
-qué has hecho, qué has comprobado (tests, build), qué decisiones has tomado y qué debería revisar yo."""
+ANSWERED = """He respondido a tus preguntas en el tablero. Así está ahora la tarea {tid}; mira las subtareas
+«Decidir» con `answer`:
+
+```yaml
+{block}
+```
+
+"""
+
+SUB_STATUSES = ("pendiente", "en_curso", "revision", "hecho")
+
+
+def clean_subtasks(items):
+    out = []
+    for it in items if isinstance(items, list) else []:
+        if isinstance(it, str):
+            it = {"title": it}
+        if not isinstance(it, dict) or not str(it.get("title") or "").strip():
+            continue
+        st = str(it.get("status") or "pendiente").strip().lower()
+        out.append({"title": " ".join(str(it["title"]).split())[:200], "status": st if st in SUB_STATUSES else "pendiente"})
+    return out[:15]
+
+
+def clean_questions(items):
+    out = []
+    for q in items if isinstance(items, list) else []:
+        if not isinstance(q, dict) or not str(q.get("pregunta") or "").strip():
+            continue
+        title = " ".join(str(q["pregunta"]).split())
+        if not title.lower().startswith("decidir"):
+            title = "Decidir: " + title
+        opts = [" ".join(str(o).split())[:200] for o in (q.get("opciones") or []) if str(o).strip()][:6]
+        out.append({"title": title[:300], "status": "pendiente", "notes": str(q.get("por_que") or "").strip()[:600],
+                    "options": opts})
+    return out[:6]
+
+
+def merge_subtasks(existing, updates):
+    """Aplica estados y añade subtareas nuevas sin perder notas, opciones ni respuestas de las que ya había."""
+    out = [dict(x) for x in existing]
+    by_title = {x.get("title"): x for x in out}
+    for u in updates:
+        if u["title"] in by_title:
+            by_title[u["title"]]["status"] = u["status"]
+        else:
+            out.append(dict(u))
+            by_title[u["title"]] = out[-1]
+    return out
+
+
+def task_in(text, tid):
+    lines = text.replace("\r\n", "\n").split("\n")
+    blk = next((b for b in task_blocks(lines) if b["id"] == tid), None)
+    if not blk:
+        raise RuntimeError(f"La tarea {tid} ya no está en {BOARD}.")
+    return lines, blk
+
+
+def subtasks_change(text, tid, updates, extra=()):
+    """Cambio de `subtasks` para commit_board: mezcla `updates` y añade `extra` (preguntas)."""
+    if not updates and not extra:
+        return {}
+    lines, blk = task_in(text, tid)
+    existing = parse_subtasks(lines, blk)
+    if existing is None:   # formato que no sé reescribir: solo añado las preguntas al final
+        return {"subtasks": ("append", list(extra))} if extra else {}
+    merged = merge_subtasks(existing, updates)
+    titles = {x.get("title") for x in merged}
+    merged += [dict(q) for q in extra if q["title"] not in titles]
+    return {"subtasks": merged} if merged != existing else {}
+
+
+def current_block(d, default, tid):
+    git(d, "fetch", "-q", "origin")
+    lines, blk = task_in(read_board(d, default) or "", tid)
+    return "\n".join(l[blk["F"] - 2:] for l in lines[blk["start"]:blk["end"]])
+
+
+def extract_json(text):
+    """Saca el último bloque ```json``` del mensaje de Claude. Devuelve (datos o {}, texto sin el bloque)."""
+    for m in reversed(list(re.finditer(r"```json\s*(.*?)```", text, re.S))):
+        try:
+            data = json.loads(m.group(1))
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data, (text[:m.start()] + text[m.end():]).strip()
+    return {}, text.strip()
 
 
 def open_vscode(cfg, d):
@@ -296,27 +487,32 @@ def open_vscode(cfg, d):
         log(f"No he podido abrir VS Code: {e}")
 
 
-def run_claude(cfg, d, prompt):
+def run_claude(cfg, d, prompt, session=None):
+    """Lanza Claude Code sin supervisión. Devuelve {ok, text, session, cost}."""
     args = [cfg["claude"], "-p", prompt, "--output-format", "json", *cfg.get("claude_args", [])]
+    if session:
+        args += ["--resume", session]
     try:
         p = run(args, cwd=d, check=False, timeout=int(cfg["timeout_minutes"]) * 60, env=secrets_env())
     except subprocess.TimeoutExpired:
-        return False, f"Claude no terminó en {cfg['timeout_minutes']} minutos y lo he parado."
+        return {"ok": False, "text": f"Claude no terminó en {cfg['timeout_minutes']} minutos y lo he parado.",
+                "session": session, "cost": 0.0}
+    out = p.stdout.strip()
     try:
-        out = p.stdout.strip()
         try:
             data = json.loads(out)
         except ValueError:
             data = json.loads(out.splitlines()[-1])
-        result = str(data.get("result") or "").strip()
-        ok = not data.get("is_error") and p.returncode == 0
-        cost = data.get("total_cost_usd")
-        if cost:
-            result += f"\n\n(Coste aproximado: {cost:.2f} USD)"
-        return ok, result or "Claude terminó sin dejar informe."
-    except (ValueError, IndexError, AttributeError):
-        out = (p.stderr or p.stdout or "").strip()[-1500:]
-        return False, f"Claude terminó con código {p.returncode} y una salida que no entiendo:\n{out}"
+        if not isinstance(data, dict):
+            raise ValueError
+    except (ValueError, IndexError):
+        err = (p.stderr or p.stdout or "").strip()[-1500:]
+        return {"ok": False, "text": f"Claude terminó con código {p.returncode} y una salida que no entiendo:\n{err}",
+                "session": session, "cost": 0.0}
+    return {"ok": not data.get("is_error") and p.returncode == 0,
+            "text": str(data.get("result") or "").strip() or "Claude terminó sin dejar mensaje.",
+            "session": data.get("session_id") or session,
+            "cost": float(data.get("total_cost_usd") or 0)}
 
 
 def create_pr(cfg, repo, d, base, branch, title, body):
@@ -335,19 +531,21 @@ def create_pr(cfg, repo, d, base, branch, title, body):
 BOARD_URL = "https://dhexen.github.io/tablero/"
 
 
-def notify(cfg, title, msg, url=None, kind="ok"):
-    """Aviso al móvil con ntfy (https://ntfy.sh). kind: inicio (silencioso), ok, error (prioridad alta)."""
+def notify(cfg, title, msg, url=None, kind="ok", task=None):
+    """Aviso al móvil con ntfy (https://ntfy.sh).
+    kind: inicio (silencioso), ok, pregunta y error (prioridad alta). task=(repo, id) enlaza a su ficha."""
     topic = cfg.get("ntfy_topic")
     if not topic:
         return
-    tags = {"inicio": ["robot"], "ok": ["white_check_mark"], "error": ["warning"]}[kind]
-    priority = {"inicio": 2, "ok": 3, "error": 4}[kind]
+    tags = {"inicio": ["robot"], "ok": ["white_check_mark"], "pregunta": ["question"], "error": ["warning"]}[kind]
+    priority = {"inicio": 2, "ok": 3, "pregunta": 4, "error": 4}[kind]
+    board = BOARD_URL + (f"#tarea={task[0]}:{task[1]}" if task else "")
     actions = []
     if url:
         actions.append({"action": "view", "label": "Pull request", "url": url})
-    actions.append({"action": "view", "label": "Tablero", "url": BOARD_URL})
+    actions.append({"action": "view", "label": "Responder" if kind == "pregunta" else "Tablero", "url": board})
     payload = {"topic": topic, "title": title, "message": msg[:1500], "tags": tags, "priority": priority,
-               "click": url or BOARD_URL, "actions": actions}
+               "click": url or board, "actions": actions}
     try:
         req = urllib.request.Request(cfg.get("ntfy_server", "https://ntfy.sh").rstrip("/"),
                                      data=json.dumps(payload).encode("utf-8"), method="POST",
@@ -365,44 +563,125 @@ def first_lines(text, n=4):
     return out + ("\n…" if len(lines) > n else "")
 
 
-def process(cfg, repo, d, default, tid, block_text, title):
+def checkout_work_branch(d, base, tid, title, existing=None):
+    """Rama de trabajo: la que ya tenía la tarea (si se retoma tras preguntar) o una nueva desde la base."""
+    if existing:
+        if git(d, "rev-parse", "--verify", "-q", f"refs/heads/{existing}", check=False).returncode == 0:
+            git(d, "checkout", "-q", "-f", existing)
+            return existing
+        if git(d, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{existing}", check=False).returncode == 0:
+            git(d, "checkout", "-q", "-f", "-B", existing, f"origin/{existing}")
+            return existing
+        log(f"No encuentro la rama {existing}; empiezo una nueva.")
+    branch = f"agente/{tid.lower()}-{slug(title)}"
+    if git(d, "ls-remote", "--heads", "origin", branch).stdout.strip():
+        branch += time.strftime("-%Y%m%d-%H%M")
+    git(d, "checkout", "-q", "-f", "-B", branch, f"origin/{base}")
+    git(d, "clean", "-q", "-fd")
+    return branch
+
+
+def save_branch(d, base, tid, what):
+    """Commit de lo que Claude dejó sin commit (sin tocar el tablero). Devuelve cuántos commits lleva la rama."""
+    # El tablero se deja como estaba en el punto del que salió la rama, para que el pull request no lo toque
+    # (la rama principal puede ir por delante si la tarea se retomó tras preguntar).
+    fork = git(d, "merge-base", "HEAD", f"origin/{base}").stdout.strip()
+    if git(d, "diff", "--quiet", fork, "--", BOARD, check=False).returncode != 0:
+        git(d, "checkout", fork, "--", BOARD)
+    git(d, "add", "-A")
+    if git(d, "diff", "--cached", "--quiet", check=False).returncode != 0:
+        git(d, "commit", "-q", "-m", f"Agente: {what} de {tid}")
+    return int(git(d, "rev-list", "--count", f"origin/{base}..HEAD").stdout.strip() or 0)
+
+
+def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, questions, plan, note):
+    """Deja las preguntas en la tarea, guarda el avance y espera a que se respondan desde el tablero."""
+    if save_branch(d, base, tid, "avance antes de preguntar"):
+        git(d, "push", "-q", "-u", "origin", branch)
+    stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
+    notes = f"{stamp} · Necesito que decidas {'esto' if len(questions) == 1 else 'estas cosas'} para seguir. {note}"[:4000]
+
+    def changes(text):
+        ch = {"agent": "esperando", "agent_session": session, "agent_branch": branch, "agent_notes": notes,
+              "updated": today()}
+        ch.update(subtasks_change(text, tid, plan, questions))
+        return ch
+    commit_board(d, default, tid, changes, f"Agente: {tid} espera respuesta")
+    log(f"{repo} {tid}: {len(questions)} pregunta(s); espero respuesta")
+    notify(cfg, f"{tid} · necesita tu respuesta",
+           f"{repo.split('/')[1]}: {title}\n\n" + "\n".join("• " + q["title"].removeprefix("Decidir: ") for q in questions),
+           kind="pregunta", task=(repo, tid))
+
+
+def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, cost):
+    ahead = save_branch(d, base, tid, "cambios sin commit")
+    pr = None
+    if ahead:
+        git(d, "push", "-q", "-u", "origin", branch)
+        pr = create_pr(cfg, repo, d, base, branch, f"{tid}: {title}", report)
+    else:
+        report += "\n\n(No hay cambios: no he abierto pull request.)"
+    if cost:
+        report += f"\n\n(Coste aproximado: {cost:.2f} USD)"
+    stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
+    notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:4000]
+
+    def changes(text):
+        ch = {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": notes,
+              "agent_session": None, "agent_branch": None, "updated": today()}
+        ch.update(subtasks_change(text, tid, subs))
+        return ch
+    commit_board(d, default, tid, changes, f"Agente: {tid} a revisión")
+    notify(cfg, f"{tid} · {'lista para revisar' if ok else 'terminó con problemas'}",
+           f"{repo.split('/')[1]}: {title}\n\n{first_lines(report)}", pr, kind="ok" if ok else "error",
+           task=(repo, tid))
+
+
+def process(cfg, repo, d, default, tid, block_text, title, fields):
     base = cfg["bases"].get(repo, default)
-    log(f"{repo} {tid}: empiezo «{title}» (rama base {base})")
-    commit_board(d, default, tid, {"agent": "trabajando", "updated": today()}, f"Agente: empiezo {tid}")
-    notify(cfg, f"{tid} · el PC ha empezado", f"{repo.split('/')[1]}: {title}", kind="inicio")
+    session = fields.get("agent_session") or None
+    resuming = bool(session)
+    log(f"{repo} {tid}: {'retomo' if resuming else 'empiezo'} «{title}» (rama base {base})")
+    commit_board(d, default, tid, {"agent": "trabajando", "updated": today()},
+                 f"Agente: {'retomo' if resuming else 'empiezo'} {tid}")
+    notify(cfg, f"{tid} · el PC {'retoma la tarea' if resuming else 'ha empezado'}", f"{repo.split('/')[1]}: {title}",
+           kind="inicio", task=(repo, tid))
+    cost = 0.0
     try:
         git(d, "fetch", "-q", "origin")
-        branch = f"agente/{tid.lower()}-{slug(title)}"
-        if git(d, "ls-remote", "--heads", "origin", branch).stdout.strip():
-            branch += time.strftime("-%Y%m%d-%H%M")
-        git(d, "checkout", "-q", "-f", "-B", branch, f"origin/{base}")
-        git(d, "clean", "-q", "-fd")
+        branch = checkout_work_branch(d, base, tid, title, fields.get("agent_branch") if resuming else None)
         open_vscode(cfg, d)
-        prompt = PROMPT.format(repo=repo, branch=branch, base=base, tid=tid, block=block_text)
-        ok, report = run_claude(cfg, d, prompt)
-        log(f"{repo} {tid}: Claude terminó ({'bien' if ok else 'con error'})")
-
-        # El tablero vive en la rama por defecto: que el pull request no lo toque.
-        if git(d, "diff", "--quiet", f"origin/{base}", "--", BOARD, check=False).returncode != 0:
-            git(d, "checkout", f"origin/{base}", "--", BOARD)
-        git(d, "add", "-A")
-        if git(d, "diff", "--cached", "--quiet", check=False).returncode != 0:
-            git(d, "commit", "-q", "-m", f"Agente: cambios sin commit de {tid}")
-        ahead = int(git(d, "rev-list", "--count", f"origin/{base}..HEAD").stdout.strip() or 0)
-        pr = None
-        if ahead:
-            git(d, "push", "-q", "-u", "origin", branch)
-            pr = create_pr(cfg, repo, d, base, branch, f"{tid}: {title}", report)
+        fmt = {"repo": repo, "branch": branch, "base": base, "tid": tid}
+        if not resuming:
+            r = run_claude(cfg, d, PLAN.format(block=block_text, **fmt))
+            cost += r["cost"]
+            if not r["ok"]:
+                return finish(cfg, repo, d, default, base, branch, tid, title, False,
+                              "Falló el análisis de la tarea: " + r["text"], [], cost)
+            data, plan_text = extract_json(r["text"])
+            subs, questions = clean_subtasks(data.get("subtareas")), clean_questions(data.get("preguntas"))
+            log(f"{repo} {tid}: análisis: {len(subs)} subtarea(s), {len(questions)} pregunta(s)")
+            if questions:
+                return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions,
+                                        subs, plan_text)
+            if subs:
+                commit_board(d, default, tid, lambda text: subtasks_change(text, tid, subs), f"Agente: plan de {tid}")
+            session, prompt = r["session"], IMPLEMENT
         else:
-            report += "\n\n(No hay cambios: no he abierto pull request.)"
-        stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
-        notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:4000]
-        commit_board(d, default, tid,
-                     {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": notes,
-                      "updated": today()},
-                     f"Agente: {tid} a revisión")
-        notify(cfg, f"{tid} · {'lista para revisar' if ok else 'terminó con problemas'}",
-               f"{repo.split('/')[1]}: {title}\n\n{first_lines(report)}", pr, kind="ok" if ok else "error")
+            prompt = ANSWERED.format(tid=tid, block=current_block(d, default, tid)) + IMPLEMENT
+        r = run_claude(cfg, d, prompt, session=session)
+        if not r["ok"] and session and "conversation" in r["text"].lower():
+            log(f"{repo} {tid}: no puedo retomar la sesión de Claude; empiezo una nueva con todo el contexto")
+            r = run_claude(cfg, d, RULES.format(block=current_block(d, default, tid), **fmt) + "\n\n" + IMPLEMENT)
+        cost += r["cost"]
+        log(f"{repo} {tid}: Claude terminó ({'bien' if r['ok'] else 'con error'})")
+        data, report = extract_json(r["text"])
+        questions = clean_questions(data.get("preguntas"))
+        if r["ok"] and questions:
+            return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions, [],
+                                    report)
+        finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report or "Claude terminó sin informe.",
+               clean_subtasks(data.get("subtareas")), cost)
     except Exception as e:
         log(f"{repo} {tid}: error: {e}\n{traceback.format_exc()}")
         try:
@@ -412,13 +691,14 @@ def process(cfg, repo, d, default, tid, block_text, title):
                          f"Agente: {tid} falló")
         except Exception as e2:
             log(f"Tampoco he podido marcar el error en el tablero: {e2}")
-        notify(cfg, f"{tid} · el agente falló", f"{repo.split('/')[1]}: {title}\n\n{e}", kind="error")
+        notify(cfg, f"{tid} · el agente falló", f"{repo.split('/')[1]}: {title}\n\n{e}", kind="error",
+               task=(repo, tid))
     finally:
         git(d, "checkout", "-q", "-f", default, check=False)
 
 
 def scan(cfg, wanted):
-    """Busca la primera tarea con `agent: <wanted>`. Devuelve (repo, dir, rama, id, bloque, título) o None."""
+    """Primera tarea con `agent: <wanted>`: (repo, dir, rama, id, bloque, título, campos del agente) o None."""
     for repo in cfg["repos"]:
         try:
             d = ensure_clone(cfg, repo)
@@ -431,7 +711,8 @@ def scan(cfg, wanted):
             for b in task_blocks(lines):
                 if (get_field(lines, b, "agent") or "").lower() == wanted:
                     block = "\n".join(l[b["F"] - 2:] for l in lines[b["start"]:b["end"]])
-                    return repo, d, default, b["id"], block, get_field(lines, b, "title") or b["id"]
+                    fields = {k: get_field(lines, b, k) for k in ("agent_session", "agent_branch")}
+                    return repo, d, default, b["id"], block, get_field(lines, b, "title") or b["id"], fields
         except Exception as e:
             log(f"{repo}: no he podido leerlo: {e}")
     return None
@@ -443,7 +724,7 @@ def recover(cfg):
         hit = scan(cfg, "trabajando")
         if not hit:
             return
-        repo, d, default, tid, _, _ = hit
+        repo, d, default, tid = hit[:4]
         log(f"{repo} {tid}: quedó a medias de una ejecución anterior; la paso a revisión")
         commit_board(d, default, tid,
                      {"status": "revision", "agent": "error", "updated": today(),

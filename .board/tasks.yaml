@@ -83,7 +83,7 @@ tasks:
     title: El agente analiza la tarea, la divide en subtareas y pregunta desde el tablero
     description: "Antes de implementar, el agente analiza la petición y escribe las subtareas en la tarea. Si necesita decidir algo, deja preguntas «Decidir: …» con opciones, marca la tarea como esperando respuesta y avisa por ntfy; se responden desde la ficha del tablero y el agente retoma la misma sesión de Claude."
     why: "Petición del usuario desde el móvil («mejoras»): ver el plan antes de que empiece y poder contestar las dudas de Claude sin estar delante del PC."
-    status: en_curso
+    status: revision
     area: agente
     updated: 2026-12-06
     subtasks:
@@ -91,13 +91,13 @@ tasks:
         status: hecho
         notes: "Sin sesión iniciada el llavero de GNOME está cerrado y gh no daba credenciales a git. Arreglado con GH_TOKEN en ~/.config/tablero-agente/secretos. Probado tras reiniciar, con la tapa bajada y sin sesión (test, PR #1)."
       - title: Fase de análisis que escribe las subtareas en tasks.yaml
-        status: pendiente
+        status: hecho
       - title: Preguntas con opciones y estado «esperando tu respuesta»
-        status: pendiente
+        status: hecho
       - title: Responder desde la ficha del tablero y retomar la sesión de Claude
-        status: pendiente
+        status: hecho
       - title: Desplegable de proyecto sin proyecto preelegido
-        status: pendiente
+        status: hecho
       - title: Aviso por ntfy cuando el agente arranca (para saber que está vivo tras reiniciar)
         status: hecho
   - id: T-007

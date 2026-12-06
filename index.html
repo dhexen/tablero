@@ -166,6 +166,19 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
 .card.dragging{opacity:.45}
 .pill.agent{border-color:var(--s-en_curso);color:var(--s-en_curso);font-weight:500}
 .pill.agent.err{border-color:var(--err-ink);color:var(--err-ink)}
+.pill.agent.ask{background:var(--warn-bg);border-color:transparent;color:var(--warn-ink)}
+.answers{display:flex;flex-direction:column;gap:12px}
+.answers .intro{margin:0;color:var(--muted);font-size:13.5px}
+.answers fieldset{border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;margin:0;display:flex;flex-direction:column;gap:4px}
+.answers legend{font-weight:600;padding:0 4px;overflow-wrap:anywhere}
+.answers .why{margin:0 0 4px;color:var(--muted);font-size:13px;white-space:pre-wrap}
+.answers label{display:flex;gap:9px;align-items:flex-start;padding:5px 2px;font-size:14.5px;cursor:pointer;overflow-wrap:anywhere}
+.answers input[type=radio]{margin-top:4px;flex:none;width:17px;height:17px;accent-color:var(--accent)}
+.answers input[type=text]{border:1px solid var(--line);border-radius:7px;padding:7px 10px;background:var(--bg);width:100%;font-size:15px}
+@media (max-width:560px){.answers input[type=text]{font-size:16px}}
+.answers .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.answers .err{color:var(--err-ink);font-size:13px}
+.subs li small.answer{color:var(--s-hecho);font-weight:500}
 .pill.agent.run::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:5px;vertical-align:1px;animation:pulse 1.4s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.25}}
 .card .foot a.pill{text-decoration:none;color:var(--accent);border-color:var(--accent)}
@@ -228,7 +241,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   <form class="cfg nt" id="new-form">
     <h2>Nueva tarea</h2>
     <label for="new-repo">Proyecto
-      <select id="new-repo"></select>
+      <select id="new-repo" required></select>
     </label>
     <label for="new-title">Título <span class="req" aria-hidden="true">*</span>
       <input id="new-title" type="text" required maxlength="200" autocomplete="off" placeholder="Qué hay que hacer, en una línea">
@@ -496,7 +509,19 @@ function setTaskFields(text, id, changes) {
   let end = lines.length;
   for (let j = start + 1; j < lines.length; j++) if (lines[j].trim() && !/^\s*#/.test(lines[j]) && ind(lines[j]) <= I) { end = j; break; }
   const F = I + 2;
-  const q = (v) => (/^[\w.-]+$/.test(String(v)) ? String(v) : JSON.stringify(String(v)));
+  const YAML_RESERVED = ["true", "false", "yes", "no", "on", "off", "y", "n", "null", "~"];
+  const q = (v) => {
+    if (typeof v === "boolean" || typeof v === "number") return String(v);
+    if (v instanceof Date) return v.toISOString().slice(0, 10);
+    v = String(v);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    return /^[A-Za-z_][\w.-]*$/.test(v) && !YAML_RESERVED.includes(v.toLowerCase()) ? v : JSON.stringify(v);
+  };
+  const filled = (v) => v != null && v !== "" && !(Array.isArray(v) && !v.length);
+  // Subtareas: una lista de objetos; cada campo en su línea, las listas (opciones) en una sola línea.
+  const renderItems = (items) => items.flatMap((it) => Object.entries(it).filter(([, v]) => filled(v))
+    .map(([k, v], n) => `${" ".repeat(F + 2)}${n ? "  " : "- "}${k}: ${Array.isArray(v) ? JSON.stringify(v.map(String)) : q(v)}`));
+  const render = (key, val) => (val == null ? [] : Array.isArray(val) ? (val.length ? [`${" ".repeat(F)}${key}:`, ...renderItems(val)] : []) : [`${" ".repeat(F)}${key}: ${q(val)}`]);
   for (const [key, val] of Object.entries(changes)) {
     const re = new RegExp(`^ {${F}}${key}:`);
     let at = -1;
@@ -505,15 +530,16 @@ function setTaskFields(text, id, changes) {
       let k = at + 1;
       while (k < end && (!lines[k].trim() || ind(lines[k]) > F)) k++;
       while (k > at + 1 && !lines[k - 1].trim()) k--;
-      const repl = val == null ? [] : [`${" ".repeat(F)}${key}: ${q(val)}`];
+      const repl = render(key, val);
       lines.splice(at, k - at, ...repl);
       end += repl.length - (k - at);
-    } else if (val != null) {
+    } else if (filled(val)) {
       let pos = end;
-      for (let j = start + 1; j < end; j++) if (new RegExp(`^ {${F}}subtasks:`).test(lines[j])) { pos = j; break; }
+      for (let j = start + 1; j < end; j++) if (key !== "subtasks" && new RegExp(`^ {${F}}subtasks:`).test(lines[j])) { pos = j; break; }
       while (pos - 1 > start && !lines[pos - 1].trim()) pos--;
-      lines.splice(pos, 0, `${" ".repeat(F)}${key}: ${q(val)}`);
-      end++;
+      const repl = render(key, val);
+      lines.splice(pos, 0, ...repl);
+      end += repl.length;
     }
   }
   const hi = lines.findIndex((l) => /^updated:/.test(l));
@@ -522,7 +548,11 @@ function setTaskFields(text, id, changes) {
   let after; try { after = jsyaml.load(out); } catch (_) { after = null; }
   const strip = (doc) => (doc.tasks || []).map((t) => { const c = { ...t }; if (String(c.id) === id) for (const k of Object.keys(changes)) delete c[k]; delete c.updated; return JSON.stringify(c); }).join("\n");
   const mine = after && (after.tasks || []).find((t) => t && String(t.id) === id);
-  const okFields = mine && Object.entries(changes).every(([k, v]) => (v == null ? !(k in mine) : String(mine[k] instanceof Date ? todayISO() : mine[k]) === String(v)));
+  const norm = (v) => JSON.stringify(v, (_, x) => (x instanceof Date ? x.toISOString().slice(0, 10) : x));
+  const clean = (list) => list.map((it) => Object.fromEntries(Object.entries(it).filter(([, v]) => filled(v)).map(([k, v]) => [k, Array.isArray(v) ? v.map(String) : v])));
+  const okFields = mine && Object.entries(changes).every(([k, v]) => (v == null || (Array.isArray(v) && !v.length) ? !(k in mine)
+    : Array.isArray(v) ? norm(mine[k]) === norm(clean(v))
+    : String(mine[k] instanceof Date ? todayISO() : mine[k]) === String(v)));
   if (!after || !okFields || strip(after) !== strip(before))
     throw new Error(`No he sabido cambiar ${id} sin estropear el tasks.yaml; no he guardado nada.`);
   return out;
@@ -538,13 +568,38 @@ async function moveTask(repo, id, to) {
     const changes = { status: to, updated: todayISO() };
     let queued = false;
     // Pasarla a «en curso» desde el tablero = encargársela al PC.
-    if (to === "en_curso" && from !== "en_curso") { changes.agent = "cola"; queued = true; }
-    else if (to !== "en_curso" && agent === "cola") changes.agent = null;   // sacarla de la cola
+    const forget = { agent_session: null, agent_branch: null };
+    if (to === "en_curso" && from !== "en_curso") { Object.assign(changes, { agent: "cola" }, forget); queued = true; }
+    else if (to !== "en_curso" && (agent === "cola" || agent === "esperando")) Object.assign(changes, { agent: null }, forget);   // sacarla de la cola
     if (from === to && !queued) return { text, queued, unchanged: true };
     const out = setTaskFields(text, id, changes);
     try {
       await putBoardFile(repo, config.token, out, sha, `Tablero: ${id} a ${to}${queued ? " (en cola para el PC)" : ""}`);
       return { text: out, queued, wasRunning: agent === "trabajando" };
+    } catch (e) {
+      if (!e.conflict || attempt >= 3) throw e;
+    }
+  }
+}
+
+/* Respuestas a las preguntas del agente: cada subtarea «Decidir» respondida pasa a
+   hecha con su `answer`, y la tarea vuelve a la cola para que el PC la retome. */
+async function answerTask(repo, id, answers) {
+  for (let attempt = 1; ; attempt++) {
+    const { sha, text } = await fetchBoardFile(repo, config.token);
+    const doc = jsyaml.load(text);
+    const t = (doc.tasks || []).find((x) => x && String(x.id) === id);
+    if (!t) throw new Error(`La tarea ${id} ya no está en ${repo}.`);
+    if (fold(t.agent) !== "esperando") throw new Error(`${id} ya no está esperando respuesta; puede que ya la hayas respondido.`);
+    const subs = (Array.isArray(t.subtasks) ? t.subtasks : []).filter((x) => x != null).map((x) => {
+      const o = typeof x === "object" ? { ...x } : { title: String(x) };
+      if (answers[o.title] != null) { o.status = "hecho"; delete o.done; o.answer = answers[o.title]; }
+      return o;
+    });
+    const out = setTaskFields(text, id, { subtasks: subs, agent: "cola", updated: todayISO() });
+    try {
+      await putBoardFile(repo, config.token, out, sha, `Tablero: respuestas a las preguntas de ${id}`);
+      return { text: out };
     } catch (e) {
       if (!e.conflict || attempt >= 3) throw e;
     }
@@ -576,7 +631,8 @@ function parseSubtasks(list) {
     if (typeof s !== "object") return { title: String(s), status: "pendiente", notes: "", decision: /^decidir\b/i.test(String(s)) };
     if (s.title == null) return null;
     const status = s.done === true ? "hecho" : (normStatus(s.status) || "pendiente");
-    return { title: String(s.title), status, notes: s.notes != null ? String(s.notes) : "", decision: s.decision === true || /^decidir\b/i.test(String(s.title)) };
+    return { title: String(s.title), status, notes: s.notes != null ? String(s.notes) : "", decision: s.decision === true || /^decidir\b/i.test(String(s.title)),
+      options: Array.isArray(s.options) ? s.options.map(String) : [], answer: s.answer != null ? String(s.answer) : "" };
   }).filter(Boolean);
 }
 function parseBoard(text, repo) {
@@ -666,6 +722,7 @@ async function refresh() {
   if (state.selected && !state.projects.some((p) => p.repo === state.selected)) state.selected = null;
   state.loading = false; state.loadedAt = new Date();
   renderAll();
+  openFromHash();
 }
 
 /* ---------- pintado ---------- */
@@ -750,7 +807,7 @@ function card(t) {
     subtaskBlock(t),
     t.notes && h("details", null, h("summary", null, "Notas"), h("p", null, t.notes)));
 }
-const AGENT_LABEL = { cola: ["en cola para el PC", ""], trabajando: ["el PC está trabajando", "run"], error: ["el PC falló", "err"] };
+const AGENT_LABEL = { cola: ["en cola para el PC", ""], trabajando: ["el PC está trabajando", "run"], esperando: ["espera tu respuesta", "ask"], error: ["el PC falló", "err"] };
 function agentPill(t) {
   const a = AGENT_LABEL[t.agent];
   return a ? h("span", { class: `pill agent ${a[1]}` }, a[0]) : null;
@@ -776,7 +833,7 @@ function subtaskList(subs) {
   const said = { hecho: "hecha", en_curso: "en curso", revision: "en revisión", pendiente: "pendiente" };
   return h("ul", null, subs.map((s) => h("li", { class: `sub-${s.status}${s.decision ? " decision" : ""}` },
     h("span", { class: "mk", role: "img", "aria-label": said[s.status] || s.status }, mark[s.status] || "○"),
-    h("span", null, s.title, s.notes ? h("small", null, s.notes) : null))));
+    h("span", null, s.title, s.answer ? h("small", { class: "answer" }, `Elegido: ${s.answer}`) : null, s.notes ? h("small", null, s.notes) : null))));
 }
 
 /* ---------- Ficha de la tarea ---------- */
@@ -800,6 +857,7 @@ function openTask(t) {
         : t.priority ? h("span", { class: "pill" }, `prioridad ${t.priority}`) : null,
       t.area && h("span", { class: "pill" }, t.area),
       t.updated && h("span", null, `actualizada ${ago(t.updated)} (${t.updated.toLocaleDateString("es-ES")})`)),
+    t.agent === "esperando" && !state.demo ? answerForm(t) : null,
     section("Qué se pidió", t.description ? h("p", null, t.description) : missing("Sin descripción. Añade «description» a la tarea en .board/tasks.yaml.")),
     section("Por qué", t.why ? h("p", null, t.why) : missing("No consta el motivo.")),
     subs.length ? section("Subtareas", [h("div", { class: "subsum" }, subtaskSummary(subs, done, openDecisions)), h("div", { class: "subs" }, subtaskList(subs))]) : null,
@@ -812,6 +870,36 @@ function openTask(t) {
   const dlg = $("task-dlg");
   if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
   dlg.querySelector(".close").focus();
+}
+function answerForm(t) {
+  const open = (t.subtasks || []).filter((s) => s.decision && s.status !== "hecho");
+  if (!open.length) return h("section", null, h("h3", null, "El PC espera tu respuesta"), h("p", null, "No encuentro preguntas abiertas en la tarea. Vuelve a pasarla a «En curso» para que el PC siga."));
+  const err = h("span", { class: "err", role: "alert" });
+  const sets = open.map((s, i) => {
+    const name = `q${i}`;
+    const other = h("input", { type: "text", "aria-label": "Otra respuesta", placeholder: "Otra respuesta…", oninput: (e) => { e.target.closest("fieldset").querySelector("input[value='__otra']").checked = true; } });
+    return h("fieldset", { "data-title": s.title },
+      h("legend", null, s.title.replace(/^decidir:\s*/i, "")),
+      s.notes ? h("p", { class: "why" }, s.notes) : null,
+      s.options.map((o) => h("label", null, h("input", { type: "radio", name, value: o }), h("span", null, o))),
+      h("label", null, h("input", { type: "radio", name, value: "__otra" }), h("span", { style: "flex:1" }, s.options.length ? "Otra:" : "Tu respuesta:", other)));
+  });
+  const submit = (e) => {
+    e.preventDefault();
+    const answers = {};
+    for (const fs of e.currentTarget.querySelectorAll("fieldset")) {
+      const pick = fs.querySelector("input[type=radio]:checked");
+      const val = !pick ? "" : pick.value === "__otra" ? fs.querySelector("input[type=text]").value.trim() : pick.value;
+      if (!val) { err.textContent = `Falta responder: «${fs.querySelector("legend").textContent}».`; return; }
+      answers[fs.dataset.title] = val;
+    }
+    closeTask(); doAnswer(t.repo, t.id, answers);
+  };
+  return h("section", null, h("h3", null, "El PC necesita que decidas"),
+    h("form", { class: "answers", onsubmit: submit },
+      h("p", { class: "intro" }, open.length === 1 ? "Responde y el PC seguirá con la tarea." : `Responde a las ${open.length} preguntas y el PC seguirá con la tarea.`),
+      sets,
+      h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Responder y continuar"), err)));
 }
 function closeTask() { const dlg = $("task-dlg"); if (dlg.open && dlg.close) dlg.close(); else dlg.removeAttribute("open"); }
 function renderBoard() {
@@ -895,6 +983,31 @@ $("cfg-form").addEventListener("submit", (e) => {
   closeConfig(); refresh();
 });
 
+/* ---------- responder al agente ---------- */
+async function doAnswer(repo, id, answers) {
+  toast(`Enviando tus respuestas a ${id}…`);
+  try {
+    const r = await answerTask(repo, id, answers);
+    const i = state.projects.findIndex((p) => p.repo === repo);
+    if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
+    renderAll();
+    toast(`Respuestas guardadas: el PC seguirá con ${id} en un minuto o dos.`);
+  } catch (e) { toast(e.message); }
+}
+
+/* ---------- enlace directo a una tarea (#tarea=usuario/repo:T-001), p. ej. desde el aviso del móvil ---------- */
+let hashHandled = false;
+function openFromHash() {
+  const m = /^#tarea=([^:]+):(.+)$/.exec(decodeURIComponent(location.hash || ""));
+  if (!m || hashHandled || state.demo) return;
+  hashHandled = true;
+  const p = state.projects.find((x) => x.repo === m[1]);
+  const t = p && p.tasks.find((x) => x.id === m[2]);
+  history.replaceState(null, "", location.pathname + location.search);
+  if (t) openTask({ ...t, projectName: p.name }); else toast(`No encuentro la tarea ${m[2]} en ${m[1]}.`);
+}
+window.addEventListener("hashchange", () => { hashHandled = false; openFromHash(); });
+
 /* ---------- mover tareas ---------- */
 let drag = null;
 async function doMove(repo, id, to) {
@@ -918,7 +1031,6 @@ setInterval(() => {
 }, 60000);
 
 /* ---------- nueva tarea ---------- */
-const LAST_REPO_KEY = "tablero.lastRepo";
 let toastTimer = null;
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.hidden = false;
@@ -929,10 +1041,11 @@ function openNewTask() {
   if (state.demo) { openConfig(); setStatus("Conecta GitHub para poder crear tareas en tus repos."); return; }
   if (!state.projects.length) { toast("No hay ningún proyecto cargado todavía."); return; }
   const sel = $("new-repo");
-  let last = null; try { last = localStorage.getItem(LAST_REPO_KEY); } catch (_) {}
-  const pick = state.selected || (state.projects.some((p) => p.repo === last) ? last : state.projects[0].repo);
-  sel.replaceChildren(...state.projects.slice().sort((a, b) => a.name.localeCompare(b.name, "es"))
-    .map((p) => h("option", { value: p.repo, selected: p.repo === pick }, p.name === p.repo.split("/")[1] ? p.name : `${p.name} (${p.repo.split("/")[1]})`)));
+  // Sin proyecto preelegido, para no crear tareas en el repo equivocado; si estás filtrando por uno, ese.
+  const pick = state.selected || "";
+  sel.replaceChildren(h("option", { value: "", disabled: true }, "Elige un proyecto…"),
+    ...state.projects.slice().sort((a, b) => a.name.localeCompare(b.name, "es"))
+      .map((p) => h("option", { value: p.repo }, p.name === p.repo.split("/")[1] ? p.name : `${p.name} (${p.repo.split("/")[1]})`)));
   sel.value = pick;
   for (const id of ["new-title", "new-desc", "new-why", "new-area"]) $(id).value = "";
   $("new-prio").value = "";
@@ -956,12 +1069,12 @@ $("new-form").addEventListener("submit", async (e) => {
     priority: $("new-prio").value,
     area: one($("new-area").value),
   };
+  if (!repo) { setNewStatus("Elige el proyecto.", true); $("new-repo").focus(); return; }
   if (!fields.title) { setNewStatus("Falta el título.", true); $("new-title").focus(); return; }
   const btn = $("new-save"); btn.disabled = true;
   setNewStatus("Guardando en GitHub…");
   try {
     const { id, text } = await createTask(repo, fields);
-    try { localStorage.setItem(LAST_REPO_KEY, repo); } catch (_) {}
     // Pinto el fichero que acabo de subir: la API puede tardar unos segundos en devolver la versión nueva.
     const i = state.projects.findIndex((p) => p.repo === repo);
     if (i >= 0) { try { state.projects[i] = parseBoard(text, repo); } catch (_) {} }

@@ -17,7 +17,8 @@ El estado del proyecto vive en `.board/tasks.yaml`. Es la única fuente de verda
 
 ## Agente del PC Linux
 
-- Al pasar una tarea a «En curso» desde el tablero se escribe `agent: cola`. El servicio de `agente/` (en el PC Linux 192.168.1.138) la recoge, trabaja en una rama `agente/<id>-…`, abre un pull request y la deja en `revision`.
-- Campos que usa: `agent` (`cola`, `trabajando`, `hecho`, `error`), `pr` (enlace al pull request) y `agent_notes` (informe de Claude). No los borres a mano mientras `agent` sea `cola` o `trabajando`.
-- El agente edita `tasks.yaml` como texto, igual que el tablero: mantén cada tarea empezando por `- id:` y los campos con la sangría habitual.
-- El agente se actualiza solo con `git pull` de este repo: un push a `agente/` llega al PC en unos 10 minutos.
+- Al pasar una tarea a «En curso» desde el tablero se escribe `agent: cola`. El servicio de `agente/` (en el PC Linux 192.168.1.138, funciona con la tapa bajada y sin sesión iniciada) la recoge y trabaja en una rama `agente/<id>-…`.
+- Trabaja en dos fases: primero Claude analiza la tarea y el agente escribe el plan en `subtasks`; si hay que decidir algo, añade subtareas «Decidir: …» con `options`, pone `agent: esperando` y avisa por ntfy. Las respuestas se dan desde la ficha del tablero (`answer` y `status: hecho` en cada decisión, `agent: cola`) y el agente retoma la misma sesión de Claude. Al acabar abre un pull request y deja la tarea en `revision`.
+- Campos que usa: `agent` (`cola`, `trabajando`, `esperando`, `hecho`, `error`), `agent_session` y `agent_branch` (para retomar tras preguntar), `pr` (enlace al pull request) y `agent_notes` (informe de Claude). No los borres a mano mientras `agent` sea `cola`, `trabajando` o `esperando`.
+- El agente edita `tasks.yaml` como texto, igual que el tablero: mantén cada tarea empezando por `- id:`, los campos con la sangría habitual y cada campo de una subtarea en una sola línea.
+- El agente se actualiza solo con `git pull` de este repo: un push que cambie `agente/` llega al PC en unos 10 minutos.
