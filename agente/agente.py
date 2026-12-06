@@ -66,6 +66,12 @@ DEFAULTS = {
         "Edit(~/.config/**)", "Edit(~/.ssh/**)", "Edit(~/.bashrc)", "Edit(~/.profile)", "Edit(~/.gitconfig)",
     ],
     "ntfy_token": "",            # opcional: token de acceso de ntfy (mejor como NTFY_TOKEN=… en secretos)
+    # Uso de la suscripción (5 h y semanal) para el tablero: se publica en uso.json de la rama «usage_branch» del
+    # repo «usage_repo» (vacío: el de la lista llamado «tablero»), tras cada ejecución de Claude y, si no hay
+    # trabajo, cada «usage_refresh_minutes» con una consulta mínima a Haiku (0 = solo tras las tareas).
+    "usage_repo": "",
+    "usage_branch": "uso",
+    "usage_refresh_minutes": 60,
 }
 
 # Variables con credenciales de GitHub que no hereda Claude.
@@ -669,11 +675,53 @@ def run_claude(cfg, d, prompt, session=None, model=None):
         return {"ok": False, "text": f"Claude terminó con código {p.returncode} y una salida que no entiendo:\n{err}",
                 "session": session}
     tokens, out, cache = count_tokens(data)
+    limits = rate_limits(events)
+    if limits:
+        publish_usage(cfg, limits)
     return {"ok": not data.get("is_error") and p.returncode == 0,
             "text": str(data.get("result") or "").strip() or "Claude terminó sin dejar mensaje.",
             "session": data.get("session_id") or session,
             "cost": float(data.get("total_cost_usd") or 0), "tokens": tokens, "out": out, "cache": cache,
-            "limits": rate_limits(events)}
+            "limits": limits}
+
+
+USAGE_STATE = {"published": 0.0}
+
+
+def usage_repo(cfg):
+    return cfg.get("usage_repo") or next((r for r in cfg["repos"] if r.split("/")[-1] == "tablero"), None)
+
+
+def publish_usage(cfg, limits):
+    """Deja el último uso de la suscripción en uso.json, en una rama aparte del repo del tablero con un solo commit
+    (se reescribe cada vez: no llena el historial ni toca la rama principal)."""
+    repo = usage_repo(cfg)
+    if not repo or not limits:
+        return
+    try:
+        d = ensure_clone(cfg, repo)
+        data = {"updated": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                **{k: limits[k] for k in ("five_hour", "seven_day") if isinstance(limits.get(k), dict)}}
+        blob = run(["git", "hash-object", "-w", "--stdin"], cwd=d,
+                   input=json.dumps(data, ensure_ascii=False, indent=1) + "\n").stdout.strip()
+        tree = run(["git", "mktree", "-z"], cwd=d, input=f"100644 blob {blob}\tuso.json\0").stdout.strip()
+        commit = run(["git", "commit-tree", tree, "-m", "Uso de la suscripción de Claude (lo actualiza el agente)"],
+                     cwd=d).stdout.strip()
+        git(d, "push", "-q", "--force", "origin", f"{commit}:refs/heads/{cfg['usage_branch']}", timeout=120)
+        USAGE_STATE["published"] = time.time()
+    except Exception as e:
+        log(f"No he podido publicar el uso de Claude: {e}")
+
+
+def refresh_usage(cfg):
+    """Sin tareas, una consulta mínima a Haiku para que el tablero tenga el uso al día (cuenta también lo que
+    uses tú a mano en otros equipos)."""
+    USAGE_STATE["published"] = time.time()   # aunque falle, no reintento hasta la próxima vuelta
+    d = os.path.join(cfg["workdir"], "uso")
+    os.makedirs(d, exist_ok=True)
+    r = run_claude(cfg, d, "Responde solo: ok", model="haiku")
+    if not r.get("limits"):
+        log("No he podido leer el uso de Claude: " + r["text"][:300])
 
 
 def new_usage():
@@ -1269,6 +1317,12 @@ def main():
             log(f"Error inesperado: {e}\n{traceback.format_exc()}")
         if "--una-vez" in sys.argv:
             return
+        mins = int(cfg.get("usage_refresh_minutes") or 0)
+        if not hit and mins and time.time() - USAGE_STATE["published"] > mins * 60:
+            try:
+                refresh_usage(cfg)
+            except Exception as e:
+                log(f"No he podido consultar el uso de Claude: {e}")
         if not hit:
             time.sleep(int(cfg["interval_seconds"]))
 

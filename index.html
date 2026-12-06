@@ -47,6 +47,16 @@ a{color:var(--accent)}
 
 /* Cabecera */
 .top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
+.usage{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:13px;color:var(--muted)}
+.usage:empty{display:none}
+.usage .ut{font-weight:600;color:var(--ink)}
+.usage .uw{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.usage .ubar{display:inline-block;width:56px;height:6px;border-radius:3px;background:var(--sunken);overflow:hidden}
+.usage .ubar span{display:block;height:100%;background:var(--s-hecho)}
+.usage .uw.mid .ubar span{background:var(--s-revision)}
+.usage .uw.hi .ubar span{background:var(--err-ink)}
+.usage .up{color:var(--ink);font-weight:500}
+.usage small{font-size:12px}
 .top h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em}
 .top .meta{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 .top .actions{margin-left:auto;display:flex;gap:8px}
@@ -204,6 +214,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   <div class="top">
     <h1>Tablero de proyectos</h1>
     <span class="meta" id="meta"></span>
+    <div class="usage" id="usage" aria-label="Uso de la suscripción de Claude"></div>
     <div class="actions">
       <button class="btn primary" id="btn-new" type="button">+ Nueva tarea</button>
       <button class="btn" id="btn-refresh" type="button">Actualizar</button>
@@ -927,6 +938,7 @@ async function refresh() {
     renderAll(); return;
   }
   state.demo = false; state.loading = true; renderTop();
+  const usage = loadUsage();
   const results = await pool(config.repos, 6, async (repo) => {
     try { return { ok: true, project: parseBoard(await fetchBoardText(repo, config.token), repo) }; }
     catch (e) { return { ok: false, repo, msg: e.message, fatal: !!e.fatal }; }
@@ -938,6 +950,7 @@ async function refresh() {
     : failed.map((r) => ({ repo: r.repo, msg: r.msg }));
   for (const p of state.projects) if (p.unknown) state.problems.push({ repo: p.repo, msg: `${p.unknown} tarea(s) con un estado que no reconozco; las muestro como pendientes.` });
   if (state.selected && !state.projects.some((p) => p.repo === state.selected)) state.selected = null;
+  await usage;
   state.loading = false; state.loadedAt = new Date();
   renderAll();
   openFromHash();
@@ -1186,7 +1199,51 @@ function renderProblems() {
     h("h3", null, "Repos que no he podido leer bien"),
     h("ul", null, state.problems.map((p) => h("li", null, p.repo && h("code", null, p.repo), p.repo ? " — " : "", p.msg)))));
 }
-function renderAll() { renderTop(); renderBanner(); renderProjects(); renderBoard(); renderProblems(); }
+/* Uso de la suscripción de Claude (5 h y semanal): lo publica el agente del PC en uso.json, rama «uso» del
+   repo del tablero, tras cada tarea y cada hora. */
+function usageRepo() { return (config.repos || []).find((r) => r.split("/")[1] === "tablero") || null; }
+async function loadUsage() {
+  const repo = usageRepo();
+  if (!repo || !config.token) { state.usage = null; return; }
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/contents/uso.json?ref=uso`, { headers: ghHeaders(config.token, true), cache: "no-store" });
+    state.usage = res.ok ? await res.json() : null;
+  } catch (_) {}
+}
+function minutesAgo(d) {
+  const m = Math.round((Date.now() - d.getTime()) / 60000);
+  if (m < 1) return "ahora";
+  if (m < 60) return `hace ${m} min`;
+  if (m < 48 * 60) return `hace ${Math.round(m / 60)} h`;
+  return `hace ${Math.round(m / 1440)} días`;
+}
+function renderUsage() {
+  const box = $("usage"); box.replaceChildren();
+  const u = state.usage;
+  if (!u || state.demo) return;
+  const hm = (d) => d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  const win = (key, label) => {
+    const w = u[key];
+    if (!w || w.utilization == null) return null;
+    const reset = w.resetsAt ? new Date(w.resetsAt * 1000) : null;
+    const expired = reset && reset.getTime() <= Date.now();
+    const pct = Math.round(Number(w.utilization) * 100);
+    const when = reset ? (key === "five_hour" ? hm(reset) : `${reset.toLocaleDateString("es-ES", { weekday: "short" })} ${hm(reset)}`) : "";
+    const level = expired ? "" : pct >= 90 ? " hi" : pct >= 70 ? " mid" : "";
+    return h("span", { class: "uw" + level,
+        title: expired ? `Se renovó (${when}). El dato nuevo llega con la próxima tarea del PC o en menos de una hora.`
+          : `${label}: ${pct} % usado, queda ${100 - pct} %.${when ? ` Se renueva: ${when}.` : ""}` },
+      h("span", null, label),
+      h("span", { class: "ubar" }, h("span", { style: `width:${expired ? 0 : Math.min(100, pct)}%` })),
+      h("span", { class: "up" }, expired ? "renovado" : `${pct} %`),
+      when && !expired ? h("small", null, `↻ ${when}`) : null);
+  };
+  const updated = u.updated ? new Date(u.updated) : null;
+  box.append(h("span", { class: "ut" }, "Claude"), win("five_hour", "5 h"), win("seven_day", "semana"),
+    updated && !isNaN(updated) ? h("small", { title: "Cuándo lo midió el PC" }, minutesAgo(updated)) : null);
+}
+
+function renderAll() { renderUsage(); renderTop(); renderBanner(); renderProjects(); renderBoard(); renderProblems(); }
 
 /* ---------- configuración ---------- */
 function setStatus(msg, isErr) { const s = $("cfg-status"); s.textContent = msg || ""; s.className = "status" + (isErr ? " err" : ""); }
@@ -1308,6 +1365,10 @@ async function doMove(repo, id, to, opts = {}) {
       : `${id} movida a ${label}.`);
   } catch (e) { toast(e.message); }
 }
+setInterval(async () => {
+  if (document.hidden || state.loading || state.demo) return;
+  await loadUsage(); renderUsage();
+}, 600000);
 // Mientras el PC tenga algo en cola o en marcha, releo cada minuto para ver cómo va.
 setInterval(() => {
   if (document.hidden || state.loading || state.demo) return;
