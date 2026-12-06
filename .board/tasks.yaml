@@ -106,15 +106,17 @@ tasks:
     description: "Hay un problema que me preocupa y es la seguridad.\nEste tablero es publico y todo el mundo lo puede ver? Si es asi, se debería proteger con contraseña. Además si alguien accede al codigo puede ver que hay un envio ntfy y saber que suscripcion tiene? Si es así, debería estar oculto o encriptado y también me preocupa que el pc tenga permisos para todo como hemos dado, porque si alguien entra sin permiso podría borrar todos los proyectos, cierto?"
     status: en_curso
     updated: 2026-12-06
-    agent: esperando
+    agent: cola
     agent_session: "618418da-22ae-48ac-a81e-c290942767ce"
     agent_branch: agente/t-007-seguridad
     agent_notes: "06/12 05:58 · Necesito que decidas estas cosas para seguir. Ya tengo lo que necesitaba del tablero (`index.html`), del agente y de la configuración del PC. Este es el diagnóstico y el plan.\n\n**Las tres preocupaciones, una a una**\n\n1. **¿El tablero es público?** La página (`dhexen.github.io/tablero`) sí es pública, pero sin token solo enseña datos de ejemplo. Los datos reales se leen con tu token de GitHub, y ese token se guarda en claro en el navegador. Ponerle una contraseña a la página en sí no protegería nada: es una web estática y esa comprobación se salta mirando el código. Lo que sí sirve es cifrar el token guardado con una contraseña. El problema real está en otro sitio: `tasks.yaml` se puede leer directamente en GitHub en los repos públicos (`tablero`, `kanji-srs`, `test`, `washitsu`).\n2. **¿Se ve la suscripción de ntfy?** No. El tema está en `~/.config/tablero-agente/config.json` del PC, fuera del repo, y en el historial de git siempre aparece vacío. Aun así, en ntfy.sh cualquiera que adivine el nombre del tema puede leer los avisos. El tuyo tiene 24 caracteres, así que es difícil de adivinar. Añadiré soporte para el token de acceso de ntfy y un aviso en `--comprobar` si el tema es fácil de adivinar.\n3. **¿El PC podría borrar todos los proyectos?** Borrar repos, no: el token del PC tiene permiso `repo` pero no `delete_repo`. Pero sí tiene demasiado poder. Puede hacer force-push, borrar ramas y escribir en todos tus repos, también en los que no están en la lista. Además, Claude trabaja con `--dangerously-skip-permissions` y recibe `GH_TOKEN` en su entorno. El plan para recortarlo:\n   - Quitar `GH_TOKEN` del entorno de Claude. No lo necesita, porque el push y el pull request los hace el agente.\n   - Añadir reglas que bloqueen a Claude las órdenes destructivas.\n   - Escribir un script que bloquee el force-push y el borrado de las ramas principales. No impide que el agente siga actualizando `tasks.yaml`. Lo ejecutarás tú: no cambiaré ajustes en GitHub sin que lo veas.\n   - Explicar cómo cambiar el token por uno «fine-grained» limitado a los repos de la lista, sin permiso de administración.\n\nTodo quedará explicado en una sección de seguridad en `agente/README.md`. Hay dos cosas que cambian el resultado y que tienes que decidir tú."
     subtasks:
       - title: "Decidir: contraseña en el tablero"
-        status: pendiente
+        status: hecho
+        answer: "No"
       - title: "Decidir: repos públicos con tasks.yaml visible"
-        status: pendiente
+        status: hecho
+        answer: "El unico repo publico sera tablero que pueden ver en tasks.yaml? Mi duda en seguridad es que puedan lanzar algo o poner una tarea y moverla una persona que no soy yo"
       - title: "Claude sin GH_TOKEN y con órdenes destructivas bloqueadas"
         status: pendiente
       - title: "Script que protege las ramas principales de force-push y borrado"
@@ -124,13 +126,15 @@ tasks:
       - title: "Sección de seguridad en el README (token limitado, riesgos)"
         status: pendiente
       - title: "Decidir: ¿Cómo proteges el tablero con contraseña?"
-        status: pendiente
+        status: hecho
         notes: "La página es estática y pública: una contraseña solo sirve de verdad si cifra el token de GitHub guardado en el navegador, que es la llave de tus datos. Cifrarlo obliga a escribir la contraseña al abrir el tablero."
-        options: ["Cifrar el token con una contraseña que se pide al abrir el tablero (una vez por sesión del navegador)", "Cifrarlo, pero que la contraseña sea opcional (se activa en Configurar)", "No poner contraseña: basta con que el token esté solo en mis dispositivos"]
+        options: ["Cifrar el token con una contraseña que se pide al abrir el tablero (una vez por sesión del navegador)","Cifrarlo, pero que la contraseña sea opcional (se activa en Configurar)","No poner contraseña: basta con que el token esté solo en mis dispositivos"]
+        answer: "No poner contraseña: basta con que el token esté solo en mis dispositivos"
       - title: "Decidir: ¿Qué hacemos con los repos públicos (tablero, kanji-srs, test, washitsu), donde cualquiera puede leer tasks.yaml en GitHub?"
-        status: pendiente
+        status: hecho
         notes: "La página del tablero no expone nada, pero en un repo público GitHub enseña tasks.yaml a cualquiera. Si tablero pasa a privado, GitHub Pages deja de servir la página salvo con GitHub Pro."
-        options: ["Aceptarlo: lo que hay en esas tareas no es sensible, solo documentarlo", "Pasar a privados kanji-srs, test y washitsu, y dejar público solo tablero", "Pasar todos a privados, también tablero (necesita GitHub Pro para seguir usando Pages, u otro alojamiento)"]
+        options: ["Aceptarlo: lo que hay en esas tareas no es sensible, solo documentarlo","Pasar a privados kanji-srs, test y washitsu, y dejar público solo tablero","Pasar todos a privados, también tablero (necesita GitHub Pro para seguir usando Pages, u otro alojamiento)"]
+        answer: "Pasar a privados kanji-srs, test y washitsu, y dejar público solo tablero"
   - id: T-008
     title: "Diferentes modelos"
     description: "Me gustaría que en todos los proyectos se elija el modelo correcto para hacer cada tarea para no gastar tokens innecesarios."
