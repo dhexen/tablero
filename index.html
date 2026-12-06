@@ -151,6 +151,9 @@ a{color:var(--accent)}
 .chat .steps{margin:4px 0 8px}.chat .steps ol{list-style:none;margin:0;padding:0 0 0 10px;border-left:2px solid var(--line,#8884)}
 .chat .steps li{font-size:13px;padding:3px 0 3px 8px;color:var(--muted)}.chat .steps time{font-variant-numeric:tabular-nums;margin-right:8px;opacity:.7}
 .chat .who.sum{margin-top:6px}
+.rep-st{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}.rep-st .chip{border:1px solid var(--line,#8884);border-radius:99px;padding:1px 10px;font-size:12px;color:var(--muted)}
+.rep details{border-top:1px solid var(--line,#8884);padding:6px 0}.rep summary{cursor:pointer;font-weight:600}.rep p{margin:4px 0}.rep ul{margin:4px 0;padding-left:18px}
+.rep-foot{color:var(--muted);font-size:12px;margin-top:6px}
 .msg{max-width:92%;border:1px solid var(--line);border-radius:12px;padding:8px 12px}
 .msg .who{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px}
 .msg .txt{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
@@ -1169,6 +1172,47 @@ const MODELS = [
   { key: "opus", label: "Opus", hint: "caro: diseño, bugs difíciles, refactors grandes" },
 ];
 const modelLabel = (k) => (MODELS.find((m) => m.key === k) || { label: k }).label;
+/* Layout D del informe del PC: estado en una línea, chips (modelo, coste) y secciones plegables (Hecho abierta).
+   Entiende «- **Título:** texto», «**Título**» y «## Título»; si no hay secciones, enseña el texto tal cual. */
+function reportD(text, last) {
+  const lines = String(text).split("\n");
+  let foot = [], chips = [];
+  const body = [];
+  for (const l of lines) {
+    const m = /^\(Modelo: ([^;)]+)(?:; coste aproximado: ([\d.,]+ USD))?/.exec(l.trim());
+    if (m) { chips.push(m[1] + "", m[2] || ""); continue; }
+    if (/^Uso restante:/.test(l.trim())) { foot.push(l.trim()); continue; }
+    body.push(l);
+  }
+  const secs = [], intro = [];
+  let cur = null;
+  for (const l of body) {
+    const m = /^\s*(?:[-*]\s+)?\*\*([^*]+?)\*\*:?\s*(.*)$/.exec(l) || /^#{1,4}\s+(.+?)\s*$/.exec(l);
+    const isHead = m && (l.startsWith("#") || /^\s*(?:[-*]\s+)?\*\*[^*]+?(:\*\*|\*\*:?\s*$)/.test(l));
+    if (isHead) { cur = { title: m[1].replace(/[:：]\s*$/, ""), lines: m[2] ? [m[2]] : [] }; secs.push(cur); }
+    else if (cur) cur.lines.push(l); else intro.push(l);
+  }
+  const rich = (ls) => {
+    const out = []; let ul = null;
+    for (const l of ls) {
+      const b = /^\s*[-*]\s+(.*)$/.exec(l);
+      if (b) { if (!ul) { ul = h("ul", null); out.push(ul); } ul.append(h("li", null, b[1])); }
+      else if (l.trim()) { ul = null; out.push(h("p", null, l.trim())); }
+    }
+    return out;
+  };
+  const head = intro.join("\n").trim();
+  const first = /^(.+?[.!?])(\s|$)/s.exec(head);
+  const status = first ? first[1] : head.slice(0, 80);
+  const rest = first ? head.slice(first[0].length).trim() : "";
+  const realChips = [chips[0], chips[1]].filter(Boolean);
+  return h("div", { class: "txt rep" },
+    h("div", { class: "rep-st" }, h("b", null, status), realChips.map((c) => h("span", { class: "chip" }, c))),
+    rest ? h("div", { class: "rep-in" }, rich(rest.split("\n"))) : null,
+    secs.map((x, i) => { const body2 = rich(x.lines);
+      return body2.length ? h("details", { open: last && i === 0 }, h("summary", null, x.title), body2) : null; }),
+    foot.length ? h("div", { class: "rep-foot" }, foot.join(" · ")) : null);
+}
 /* agent_notes acumula la charla: entradas separadas por una línea «---»; las tuyas empiezan por «Tú · ». */
 function chatThread(raw) {
   const entries = String(raw).split(/\n\s*---\s*\n/).map((x) => x.trim()).filter(Boolean);
@@ -1187,7 +1231,7 @@ function chatThread(raw) {
         h("summary", null, `Paso a paso (${steps.length})`),
         h("ol", null, steps.map((x) => { const m = /^(\d{2}:\d{2}) (.*)$/.exec(x); return h("li", null, m ? [h("time", null, m[1]), m[2]] : x); }))) : null,
       steps.length ? h("div", { class: "who sum" }, "Resumen") : null,
-      h("div", { class: "txt" }, main));
+      me ? h("div", { class: "txt" }, main) : reportD(main, last));
   };
   /* Más nuevo primero: el último mensaje arriba y destacado, los anteriores plegados debajo (también de nuevo a antiguo). */
   const older = entries.slice(0, -1).reverse().map((e) => bubble(e, false));

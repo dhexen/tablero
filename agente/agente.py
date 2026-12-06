@@ -518,7 +518,11 @@ Reglas de esta sesión (mandan sobre lo que diga la sección «Tablero de tareas
 - Usa TODO el arsenal de Claude Code, igual que en VS Code: razona a fondo antes de actuar, las skills disponibles
   (invócalas con la herramienta Skill cuando encajen), los subagentes (en paralelo para trabajo independiente),
   búsqueda web, tests, y revisa tu propio trabajo. Si algo falla, diagnostica la causa y búscale otra vía en vez
-  de rendirte o de entregar una versión recortada. Aplican el CLAUDE.md del repo y tus ajustes de usuario."""
+  de rendirte o de entregar una versión recortada. Aplican el CLAUDE.md del repo y tus ajustes de usuario.
+- Si te pido mockups, maquetas o una página para elegir entre opciones, déjalos como HTML autocontenido en la rama
+  y en tu informe dame DIRECTAMENTE la URL que podré abrir antes de fusionar (con la rama de esta tarea):
+  https://htmlpreview.github.io/?https://github.com/{repo}/blob/{branch}/<ruta>.html . Tras fusionar, la de GitHub Pages
+  si el repo la usa. No me mandes a abrir el fichero en local."""
 
 PLAN = RULES + """
 
@@ -562,7 +566,10 @@ IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el
   (varios días de trabajo, un proyecto en sí mismo), no la hagas aquí: descríbela en «tareas_nuevas» con todo lo
   pedido (title, description, why) y se creará una tarea aparte relacionada (T-001b…). Haz en esta lo demás.
 - Si no, tu ÚLTIMO mensaje es el resumen para el pull request y el tablero, en español y breve: qué has hecho,
-  qué has comprobado (tests, build), decisiones tomadas, próximos pasos si quedan y qué debería revisar yo. Termínalo con el estado
+  qué has comprobado (tests, build), decisiones tomadas, próximos pasos si quedan y qué debería revisar yo.
+  Formato (el tablero lo enseña como secciones plegables): una primera frase con el estado («Terminado. …»), y
+  después secciones, cada una en una línea `**Hecho**`, `**Comprobado**`, `**Decisiones**`, `**Próximos pasos**`,
+  `**Qué revisar**` seguida de viñetas `- …`. Omite las que no apliquen. Termínalo con el estado
   de las subtareas (mismos títulos que en el plan) y lo aprendido:
   ```json
   {"subtareas": [{"title": "…", "status": "hecho"}],

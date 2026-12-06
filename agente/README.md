@@ -96,3 +96,9 @@ petición es demasiado grande para esa tarea, el agente crea una tarea aparte en
 (`description`, `why`, `related: T-001`) y de id `T-001b`, `T-001c`… (campo `tareas_nuevas` del JSON final), y deja en
 la tarea original una subtarea «Ampliado en T-001b: …». Esto vale para todos los repos del tablero: la configuración
 del agente (`config.json`) es única y no hay bloqueos de órdenes por proyecto.
+
+## Informe del PC en la ficha (layout D)
+
+El último mensaje se pinta con estado en una línea, chips (modelo y coste) y secciones plegables (la primera abierta).
+Entiende `- **Título:** texto`, `**Título**` y `## Título`; sin secciones, enseña el texto tal cual. Si pides mockups,
+el agente te da directamente la URL de vista previa de la rama (htmlpreview.github.io) para abrirla antes de fusionar.
