@@ -21,5 +21,7 @@
   "claude_args": ["--dangerously-skip-permissions"],
   "code": "code",
   "ntfy_topic": "",
+  "models": {"plan": "sonnet", "default": "sonnet", "allowed": ["haiku", "sonnet", "opus"]},
+  "model_guide": true,
   "self_update": true
 }

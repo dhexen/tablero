@@ -808,7 +808,7 @@ def ensure_model_guides(cfg):
             git(d, "commit", "-q", "-m", "Agente: pauta de modelos en CLAUDE.md")
             p = git(d, "push", "-q", "origin", default, check=False)
             if p.returncode == 0:
-                log(f"{repo}: pauta de modelos {'actualizada' if text else 'añadida'} en CLAUDE.md")
+                log(f"{repo}: pauta de modelos {'actualizada' if GUIDE_START in text else 'añadida'} en CLAUDE.md")
             else:   # p. ej. alguien empujó a la vez: se reintenta en el próximo arranque
                 log(f"{repo}: no he podido subir la pauta de modelos: {(p.stderr or p.stdout).strip()[-300:]}")
                 git(d, "checkout", "-q", "-f", "-B", default, f"origin/{default}", check=False)
