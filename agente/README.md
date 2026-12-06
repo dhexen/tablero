@@ -38,3 +38,30 @@ Para no gastar tokens de más, cada fase usa el modelo justo:
 - Configuración: `~/.config/tablero-agente/config.json` (repos, ramas base, tiempo máximo, aviso por ntfy, modelos). Tras cambiarla: `systemctl --user restart tablero-agente`.
 - Probar el aviso al móvil: `python3 ~/tablero/agente/agente.py --probar-aviso` (necesita `ntfy_topic` en la configuración y la app ntfy suscrita a ese tema).
 - Se actualiza solo: cada 10 minutos hace `git pull` de este repo y se reinicia si hay versión nueva.
+
+## Seguridad
+
+Ver también [la sección de seguridad del README principal](../README.md#seguridad).
+
+**El token del agente.** `GH_TOKEN` en `~/.config/tablero-agente/secretos` debe ser un token *fine-grained* limitado a los repos de `config.json` con solo estos permisos: **Contents: Read and write**, **Pull requests: Read and write** y **Metadata: Read-only**. **Sin Administration**, para que ni el agente ni quien robe el token pueda borrar repos, cambiarles la visibilidad o quitar la protección de ramas. Ponle caducidad (p. ej. 1 año). `install.sh` deja `secretos` y `config.json` legibles solo por tu usuario (`chmod 600`).
+
+**Claude sin credenciales.** El agente hace push y abre los pull requests, pero Claude trabaja sin acceso a GitHub:
+- no recibe `GH_TOKEN`, `NTFY_TOKEN` ni el agente SSH;
+- `gh` ve una configuración vacía, sin sesión;
+- git no tiene ayudante de credenciales ni puede preguntar contraseñas.
+
+Además, aunque va con `--dangerously-skip-permissions`, le quedan bloqueadas las órdenes de `claude_deny`: `git push`, `gh`, `sudo`, `rm -rf /` o `~`, y leer `~/.config/tablero-agente`, `~/.ssh`, `~/.config/gh`… Puede hacer commits en su rama, nada más. `python3 agente.py --comprobar` verifica que Claude no puede hacer push. Si algún día necesitas que Claude use GitHub, pon `"claude_github": true`. No es recomendable.
+
+Esto es un cinturón, no una jaula: Claude corre con tu usuario y un comando enrevesado podría saltarse las reglas. Por eso el muro de verdad son el token sin Administration y la protección de ramas.
+
+**Proteger las ramas principales.** `python3 proteger-ramas.py` usa tu sesión de `gh` (no `GH_TOKEN`) y activa en la rama principal y las ramas base «sin force-push» y «sin borrado», también para administradores. No exige pull requests, así que el tablero y el agente siguen funcionando. Prueba antes con `--probar`. Límite de GitHub: en repos **privados** solo se pueden proteger ramas con **GitHub Pro**. Sin Pro, solo queda protegido `tablero` (público).
+
+**Avisos por ntfy.** En ntfy.sh quien conozca el tema puede leer tus avisos y mandarte avisos falsos. El tema solo está en `config.json` del PC, nunca en el repo, pero que sea largo y aleatorio:
+
+```bash
+python3 -c "import secrets; print('tablero-' + secrets.token_urlsafe(18))"
+```
+
+Si reservas el tema con una cuenta de ntfy, guarda el token de acceso como `NTFY_TOKEN=tk_…` en `secretos`. El agente lo manda como `Authorization: Bearer`. Al arrancar y en `--comprobar` avisa si el tema parece adivinable.
+
+**Si alguien entra en el PC** con tu usuario, tiene lo mismo que el agente: el token y los clones. Por eso importa que el token no tenga Administration y caduque. Si sospechas algo, revoca el token en GitHub › Settings › Developer settings y crea otro.

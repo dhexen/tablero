@@ -18,6 +18,11 @@ if [ ! -f "$CFG_DIR/config.json" ]; then
   echo "Configuración creada en $CFG_DIR/config.json"
 fi
 
+# Solo tu usuario puede leer la configuración (tema de ntfy) y los secretos (tokens).
+chmod 700 "$CFG_DIR"
+chmod 600 "$CFG_DIR/config.json"
+[ -f "$CFG_DIR/secretos" ] && chmod 600 "$CFG_DIR/secretos"
+
 # Entorno del servicio: el PATH de esta sesión (para encontrar claude, code, gh)
 # y las variables de la sesión gráfica para que VS Code se abra en pantalla.
 {
