@@ -76,6 +76,10 @@ DEFAULTS = {
     "usage_refresh_minutes": 60,
     # Tareas a la vez, siempre de repos distintos (del mismo repo, de una en una para que no se pisen).
     "max_parallel": 2,
+    # Lo que Claude aprende en una tarea (cómo se prueba, rarezas del entorno…) se apunta en el CLAUDE.md de la rama
+    # base del repo, en una sección «Notas del agente», para que las tareas siguientes empiecen sabiéndolo.
+    "learn": True,
+    "max_learned_notes": 40,
 }
 
 # Variables con credenciales de GitHub que no hereda Claude.
@@ -496,10 +500,17 @@ IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el
   ```
 - Si no, tu ÚLTIMO mensaje es el informe para el pull request y el tablero, en español y breve: qué has hecho,
   qué has comprobado (tests, build), qué decisiones has tomado y qué debería revisar yo. Termínalo con el estado
-  de las subtareas (mismos títulos que en el plan):
+  de las subtareas (mismos títulos que en el plan) y lo aprendido:
   ```json
-  {"subtareas": [{"title": "…", "status": "hecho"}]}
-  ```"""
+  {"subtareas": [{"title": "…", "status": "hecho"}],
+   "aprendizajes": ["…"], "obsoletas": ["…"]}
+  ```
+- «aprendizajes» (0 a 3, lo normal es ninguno o uno): solo lo que no se deduce leyendo el código y le ahorraría
+  tiempo a quien haga la próxima tarea en este repo: cómo se ejecutan los tests o el build, órdenes que fallan o
+  se cuelgan en esta máquina, dependencias o carpetas externas, convenciones que no están escritas. Una frase
+  cada uno. Nada sobre esta tarea en concreto ni lo que ya diga el CLAUDE.md. El agente los apunta en la sección
+  «Notas del agente» del CLAUDE.md: no la edites tú.
+- «obsoletas»: notas de esa sección (copiadas tal cual) que hayas comprobado que ya no son ciertas."""
 
 ANSWERED = """Seguimos con la tarea {tid}: o he respondido a tus preguntas en el tablero, o la sesión se cortó y te
 pido que continúes donde lo dejaste (mira qué hay ya hecho en la rama con git log). Así está ahora la tarea; las
@@ -1153,7 +1164,8 @@ def branch_from_pr(pr):
     return (p.stdout.strip() or None) if p.returncode == 0 else None
 
 
-def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, use, model=None, session=None):
+def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, use, model=None, session=None,
+           learned=None):
     ahead = save_branch(d, base, tid, "cambios sin commit", branch)
     pr = None
     if ahead:
@@ -1161,6 +1173,14 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
         pr = create_pr(cfg, repo, d, base, branch, f"{tid}: {title}", report)
     else:
         report += "\n\n(No hay cambios: no he abierto pull request.)"
+    if learned:
+        try:
+            added = save_learned_notes(cfg, repo, d, base, tid, clean_notes(learned.get("aprendizajes")),
+                                       clean_notes(learned.get("obsoletas"), 10))
+            if added:
+                report += "\n\nApuntado en el CLAUDE.md para las próximas tareas:\n" + "\n".join(f"- {x}" for x in added)
+        except Exception as e:
+            log(f"{repo} {tid}: no he podido apuntar lo aprendido en CLAUDE.md: {e}")
     gist = first_lines(report)   # para el aviso, sin el resumen de uso (que va aparte)
     summary = usage_summary(use, model)
     if summary:
@@ -1266,7 +1286,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions, [],
                                     report, model, use)
         finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report or "Claude terminó sin informe.",
-               clean_subtasks(data.get("subtareas")), use, model, session)
+               clean_subtasks(data.get("subtareas")), use, model, session, learned=data)
     except Exception as e:
         log(f"{repo} {tid}: error: {e}\n{traceback.format_exc()}")
         # Guardo la sesión y la rama: desde la ficha se puede «Reintentar donde se quedó» sin empezar de cero.
@@ -1346,6 +1366,70 @@ MODEL_GUIDE = GUIDE_START + """
 - En una sesión interactiva no puedes cambiar tu propio modelo: si para la tarea pedida el de la sesión es claramente excesivo (Opus para algo trivial) o se queda corto, dilo en una línea al empezar (se cambia con `/model`).
 - El agente del PC Linux elige solo el modelo de cada tarea (lo anota en `agent_model`); un campo `model` en la tarea, puesto desde el tablero, lo fija a mano.
 """ + GUIDE_END
+
+
+NOTES_START = "<!-- notas del agente: inicio (las mantiene el agente del tablero) -->"
+NOTES_END = "<!-- notas del agente: fin -->"
+
+
+def clean_notes(items, n=3):
+    out = []
+    for x in items if isinstance(items, list) else []:
+        x = " ".join(str(x).split()).lstrip("-• ").strip()
+        if x and len(out) < n:
+            out.append(x[:300])
+    return out
+
+
+def with_learned_notes(text, add, remove, limit=40):
+    """CLAUDE.md con la sección «Notas del agente» al día: quita las obsoletas, añade las nuevas sin repetir y se
+    queda con las `limit` más recientes. Va antes de la pauta de modelos si la hay, si no al final."""
+    a, b = text.find(NOTES_START), text.find(NOTES_END)
+    old = [l[2:].strip() for l in text[a:b].splitlines() if l.startswith("- ")] if a >= 0 and b > a else []
+    key = lambda x: re.sub(r"\W+", " ", x.lower()).strip()
+    gone = {key(x) for x in remove}
+    notes = [x for x in old if key(x) not in gone]
+    for x in add:
+        if key(x) not in {key(y) for y in notes}:
+            notes.append(x)
+    notes = notes[-limit:]
+    if notes == old:
+        return text
+    section = (NOTES_START + "\n## Notas del agente\n\nLo aprendido en tareas anteriores de este repo "
+               "(lo apunta el agente del tablero al acabar cada tarea; si algo está mal, bórralo sin más).\n\n"
+               + "\n".join(f"- {x}" for x in notes) + "\n" + NOTES_END) if notes else ""
+    if a >= 0 and b > a:
+        out = text[:a] + section + text[b + len(NOTES_END):]
+        return re.sub(r"\n{3,}", "\n\n", out)
+    g = text.find(GUIDE_START)
+    if g >= 0:
+        return text[:g] + section + "\n\n" + text[g:]
+    return (text.rstrip() + "\n\n" if text.strip() else "") + section + "\n"
+
+
+def save_learned_notes(cfg, repo, d, base, tid, add, remove):
+    """Apunta lo aprendido en el CLAUDE.md de la rama base (la que lee Claude al empezar cada tarea), con commit y
+    push directos: no va en el pull request, así no choca con otras tareas del mismo repo."""
+    if not cfg.get("learn") or not (add or remove):
+        return []
+    wt = board_worktree(d)
+    for attempt in range(5):
+        git(wt, "fetch", "-q", "origin")
+        git(wt, "checkout", "-q", "-f", "--detach", f"origin/{base}")
+        path = os.path.join(wt, "CLAUDE.md")
+        text = open(path, encoding="utf-8", newline="").read() if os.path.exists(path) else ""
+        out = with_learned_notes(text, add, remove, int(cfg.get("max_learned_notes") or 40))
+        if out == text:
+            return []
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(out)
+        git(wt, "add", "CLAUDE.md")
+        git(wt, "commit", "-q", "-m", f"Agente: notas aprendidas en {tid} (CLAUDE.md)")
+        if git(wt, "push", "-q", "origin", f"HEAD:refs/heads/{base}", check=False).returncode == 0:
+            log(f"{repo} {tid}: CLAUDE.md: {len(add)} nota(s) nueva(s), {len(remove)} quitada(s)")
+            return add
+        time.sleep(3)
+    raise RuntimeError("no he podido subir las notas al CLAUDE.md tras varios intentos")
 
 
 def with_model_guide(text):
