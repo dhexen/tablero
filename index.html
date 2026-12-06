@@ -43,7 +43,10 @@ body{background:var(--bg);color:var(--ink);font:400 15px/1.45 var(--font);-webki
 button,input,textarea,select{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 a{color:var(--accent)}
-.wrap{max-width:1480px;margin:0 auto;padding:20px clamp(16px,3vw,32px) 48px;display:flex;flex-direction:column;gap:18px}
+.wrap{--px:clamp(16px,3vw,32px);max-width:1480px;margin:0 auto;padding:20px var(--px) 48px;display:flex;flex-direction:column;gap:18px}
+
+/* Cabecera fija: título, proyectos y buscador */
+.sticky{position:sticky;top:0;z-index:5;background:var(--bg);margin:-20px calc(-1*var(--px)) 0;padding:20px var(--px) 12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:14px;max-height:55vh;overflow-y:auto}
 
 /* Cabecera */
 .top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
@@ -211,6 +214,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
 </head>
 <body>
 <div class="wrap">
+  <div class="sticky">
   <div class="top">
     <h1>Tablero de proyectos</h1>
     <span class="meta" id="meta"></span>
@@ -228,6 +232,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   <div class="tools">
     <input type="search" id="search" placeholder="Buscar en títulos, descripciones, notas o IDs" aria-label="Buscar tareas">
     <span class="count" id="count"></span>
+  </div>
   </div>
 
   <div class="board" id="board"></div>
