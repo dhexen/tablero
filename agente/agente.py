@@ -1299,6 +1299,42 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
            task=(repo, tid))
 
 
+ATTACH_RE = re.compile(r"\.board/adjuntos/[^\s\"'#,\]]+")
+ATTACH_DIR = ".agente-adjuntos"
+
+
+def stage_attachments(d, default, tid, block):
+    """Copia los adjuntos de la tarea (están en .board/adjuntos/ de la rama por defecto) a una carpeta del repo que
+    git ignora, para que Claude pueda abrirlos aunque su rama salga de antes de subirse. Devuelve el texto para el prompt."""
+    paths = list(dict.fromkeys(ATTACH_RE.findall(block or "")))
+    if not paths:
+        return ""
+    dest = os.path.join(d, ATTACH_DIR, tid)
+    os.makedirs(dest, exist_ok=True)
+    try:
+        with open(os.path.join(d, ".git", "info", "exclude"), "a+", encoding="utf-8") as f:
+            f.seek(0)
+            if ATTACH_DIR + "/" not in f.read():
+                f.write(f"\n{ATTACH_DIR}/\n")
+    except OSError as e:
+        log(f"{tid}: no he podido ignorar {ATTACH_DIR}: {e}")
+    got = []
+    for p in paths:
+        r = subprocess.run(["git", "show", f"origin/{default}:{p}"], cwd=d, capture_output=True, timeout=120)
+        if r.returncode != 0:
+            log(f"{tid}: no encuentro el adjunto {p} en origin/{default}")
+            continue
+        name = os.path.basename(p)
+        with open(os.path.join(dest, name), "wb") as f:
+            f.write(r.stdout)
+        got.append(f"{ATTACH_DIR}/{tid}/{name}")
+    if not got:
+        return ""
+    return ("\n\nHay archivos adjuntos a la tarea (campo `attachments`: `from: peticion` son muestras de lo que se pide, "
+            "`from: respuesta` son archivos que adjunto al revisar). Los he copiado a estas rutas, que git ignora; "
+            "ábrelos con Read y no los añadas a los commits:\n" + "\n".join(f"- {g}" for g in got))
+
+
 def process(cfg, repo, d, default, tid, block_text, title, fields):
     base = cfg["bases"].get(repo, default)
     session = fields.get("agent_session") or None
@@ -1321,10 +1357,16 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         branch = checkout_work_branch(d, base, tid, title, work_branch if resuming else None)
         open_vscode(cfg, d)
         fmt = {"repo": repo, "branch": branch, "base": base, "tid": tid}
+        try:
+            git(d, "fetch", "-q", "origin")
+            attach = stage_attachments(d, default, tid, current_block(d, default, tid))
+        except Exception as e:
+            log(f"{repo} {tid}: adjuntos: {e}")
+            attach = ""
         manual = pick_model(cfg, fields.get("model"))   # fijado a mano desde el tablero: manda
         if not resuming:
             plan_model = pick_model(cfg, cfg["models"]["plan"])
-            r = run_claude(cfg, d, PLAN.format(block=block_text, **fmt), model=plan_model)
+            r = run_claude(cfg, d, PLAN.format(block=block_text, **fmt) + attach, model=plan_model)
             add_usage(use, r)
             if not r["ok"]:
                 return finish(cfg, repo, d, default, base, branch, tid, title, False,
@@ -1342,24 +1384,24 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             commit_board(d, default, tid,
                          lambda text: {**subtasks_change(text, tid, subs), **({"agent_model": model} if model else {})},
                          f"Agente: plan de {tid}")
-            session, prompt = r["session"], IMPLEMENT
+            session, prompt = r["session"], IMPLEMENT + attach
             live_set(repo, tid, fase="implementación")
         else:
             model = manual or pick_model(cfg, fields.get("agent_model"), cfg["models"]["default"])
             if request and session:
-                prompt = CHANGES.format(tid=tid, branch=branch, request=request, block=current_block(d, default, tid)) + IMPLEMENT
+                prompt = CHANGES.format(tid=tid, branch=branch, request=request, block=current_block(d, default, tid)) + IMPLEMENT + attach
             elif request:   # tarea de antes de guardar la sesión: conversación nueva sobre su rama
                 prompt = (RULES.format(block=current_block(d, default, tid), **fmt) + "\n\n"
-                          + CHANGES_NEW.format(request=request) + IMPLEMENT)
+                          + CHANGES_NEW.format(request=request) + IMPLEMENT + attach)
             else:
-                prompt = ANSWERED.format(tid=tid, block=current_block(d, default, tid)) + IMPLEMENT
+                prompt = ANSWERED.format(tid=tid, block=current_block(d, default, tid)) + IMPLEMENT + attach
         # Al retomar una sesión con --resume se puede cambiar de modelo: el análisis y la implementación van aparte.
         r = run_claude(cfg, d, prompt, session=session, model=model)
         if not r["ok"] and session and "conversation" in r["text"].lower():
             add_usage(use, r)
             log(f"{repo} {tid}: no puedo retomar la sesión de Claude; empiezo una nueva con todo el contexto")
             r = run_claude(cfg, d, RULES.format(block=current_block(d, default, tid), **fmt) + "\n\n"
-                           + (CHANGES_NEW.format(request=request) if request else "") + IMPLEMENT, model=model)
+                           + (CHANGES_NEW.format(request=request) if request else "") + IMPLEMENT + attach, model=model)
         add_usage(use, r)
         session = r["session"] or session
         log(f"{repo} {tid}: Claude terminó ({'bien' if r['ok'] else 'con error'})")
