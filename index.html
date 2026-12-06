@@ -135,9 +135,15 @@ a{color:var(--accent)}
 .card button.title{all:unset;font-weight:500;overflow-wrap:anywhere;cursor:pointer;border-radius:4px}
 .card button.title:hover{text-decoration:underline}
 .card button.title:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.task-dlg{width:min(680px,calc(100vw - 32px));max-height:calc(100vh - 48px)}
-.task{display:flex;flex-direction:column;gap:12px;padding:18px 20px 22px}
+.task-dlg{width:calc(100vw - 32px);height:calc(100vh - 32px);max-width:none;max-height:none}
+.task-dlg[open]{display:block;overflow:auto}
+.task-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,340px);gap:24px;align-items:start}
+.task-main,.task-side{display:flex;flex-direction:column;gap:16px;min-width:0}
+.task-side{position:sticky;top:56px}
+@media (max-width:900px){.task-cols{grid-template-columns:minmax(0,1fr)}.task-side{position:static}}
+.task{display:flex;flex-direction:column;gap:14px;padding:18px clamp(16px,3vw,32px) 28px;max-width:1500px;margin:0 auto}
 .task .head{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted)}
+.task .head{position:sticky;top:0;z-index:3;background:var(--surface);padding:10px 0;border-bottom:1px solid var(--line)}
 .task .head a{color:inherit;font-weight:500}
 .task .head .id{font-family:var(--mono)}
 .task .close{margin-left:auto;padding:2px 9px}
@@ -154,11 +160,34 @@ a{color:var(--accent)}
 .rep-st{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}.rep-st .chip{border:1px solid var(--line,#8884);border-radius:99px;padding:1px 10px;font-size:12px;color:var(--muted)}
 .rep details{border-top:1px solid var(--line,#8884);padding:6px 0}.rep summary{cursor:pointer;font-weight:600}.rep p{margin:4px 0}.rep ul{margin:4px 0;padding-left:18px}
 .rep-foot{color:var(--muted);font-size:12px;margin-top:6px}
-.msg{max-width:92%;border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.msg .txt.rep{white-space:normal}
+.md p{white-space:pre-line}.md ul,.md ol{margin:6px 0;padding-left:22px}.md li{margin:2px 0}.md li>ul,.md li>ol{margin:2px 0}
+.md h4.md-h{margin:12px 0 4px;font-size:14px}.md hr{border:0;border-top:1px solid var(--line);margin:10px 0}
+.md blockquote{margin:8px 0;padding:2px 12px;border-left:3px solid var(--line);color:var(--muted)}
+.md code{font-family:var(--mono);font-size:.9em;background:var(--sunken);border-radius:4px;padding:1px 5px}
+.md-code{position:relative;margin:8px 0}.md-code pre{margin:0;padding:10px 12px;background:var(--sunken);border:1px solid var(--line);border-radius:8px;overflow:auto;max-height:480px}
+.md-code pre code{background:none;padding:0;font-size:12.5px;line-height:1.5;white-space:pre}
+.md-code .lang{position:absolute;top:4px;right:8px;font-size:11px;color:var(--muted);font-family:var(--mono)}
+.md-tbl{overflow-x:auto;margin:8px 0}.md table{border-collapse:collapse;font-size:13px;min-width:50%}
+.md th,.md td{border:1px solid var(--line);padding:5px 10px;text-align:left;vertical-align:top}.md th{background:var(--sunken);font-weight:600}
+.md tbody tr:nth-child(even){background:color-mix(in srgb,var(--sunken) 45%,transparent)}
+:root{--c1:#2a78d6;--c2:#eb6834;--c3:#1baf7a;--c4:#eda100}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--c1:#3987e5;--c2:#d95926;--c3:#199e70;--c4:#c98500}}
+:root[data-theme="dark"]{--c1:#3987e5;--c2:#d95926;--c3:#199e70;--c4:#c98500}
+.chart{margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.chart figcaption{font-weight:600;font-size:13.5px;margin-bottom:4px}
+.chart-svg{width:100%;max-width:860px;height:auto;display:block}
+.chart-svg .grid{stroke:var(--line);stroke-width:1}.chart-svg .base{stroke:var(--muted);stroke-width:1}
+.chart-svg .ax{fill:var(--muted);font-size:11px;font-family:var(--font)}.chart-svg .val{fill:var(--ink);font-size:11px;font-family:var(--font)}
+.chart-svg .dot{stroke:var(--surface);stroke-width:2}.chart-svg .mk:hover,.chart-svg .dot:hover{opacity:.8}
+.chart-leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--muted);margin-bottom:4px}
+.chart-leg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:baseline}
+.chart-tbl summary{cursor:pointer;color:var(--muted);font-size:12.5px;margin-top:4px}
+.msg{max-width:100%;border:1px solid var(--line);border-radius:12px;padding:8px 12px}
 .msg .who{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px}
 .msg .txt{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
 .msg.me{align-self:flex-end;border-color:var(--s-en_curso,var(--line))}
-.msg.pc{align-self:flex-start}
+.msg.pc{align-self:stretch}
 .msg.last{border-width:2px}
 .task section p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
 .task .missing{color:var(--muted);font-style:italic}
@@ -217,7 +246,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   .btn.spin .ico{animation:spin 1s linear infinite}
   .top .usage{order:5}
   /* Ficha de tarea: pantalla casi completa y cabecera fija con una ✕ grande */
-  .task-dlg{width:calc(100vw - 16px);max-height:calc(100dvh - 16px)}
+  .task-dlg{width:calc(100vw - 16px);height:calc(100dvh - 16px);max-height:none}
   .task{padding:0 16px 22px}
   .task .head{position:sticky;top:0;z-index:2;background:var(--surface);margin:0 -16px;padding:10px 16px;border-bottom:1px solid var(--line)}
   .task .close{width:44px;height:44px;padding:0;font-size:20px;flex:none;border-radius:50%}
@@ -1262,45 +1291,214 @@ const MODELS = [
   { key: "opus", label: "Opus", hint: "caro: diseño, bugs difíciles, refactors grandes" },
 ];
 const modelLabel = (k) => (MODELS.find((m) => m.key === k) || { label: k }).label;
+/* ---------- Markdown del informe: tablas, código, listas, enlaces y gráficos ---------- */
+/* Todo se construye con nodos de texto (nada de innerHTML): el informe nunca puede inyectar HTML. */
+const MD_INLINE_SRC = /`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>)\]]+)|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])/g;
+function mdInline(text) {
+  const out = []; let last = 0, m;
+  const s = String(text);
+  const re = new RegExp(MD_INLINE_SRC.source, "g");   // propia de cada llamada: mdInline es recursiva
+  while ((m = re.exec(s))) {
+    if (m.index > last) out.push(s.slice(last, m.index));
+    if (m[1] != null) out.push(h("code", null, m[1]));
+    else if (m[2] != null) out.push(h("strong", null, mdInline(m[2])));
+    else if (m[3] != null) out.push(h("a", { href: m[4], target: "_blank", rel: "noopener noreferrer" }, m[3]));
+    else if (m[5] != null) {
+      const url = m[5].replace(/[.,;:!?]+$/, "");          // la puntuación final no es parte del enlace
+      out.push(h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url));
+      if (url.length < m[5].length) out.push(m[5].slice(url.length));
+    }
+    else out.push(h("em", null, mdInline(m[6])));
+    last = m.index + m[0].length;
+  }
+  if (last < s.length) out.push(s.slice(last));
+  return out;
+}
+const MD_FENCE = /^\s*```\s*([\w+-]*)\s*$/;
+const MD_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const MD_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+function mdCells(l) {
+  let t = l.trim();
+  if (t.startsWith("|")) t = t.slice(1);
+  if (t.endsWith("|") && !t.endsWith("\\|")) t = t.slice(0, -1);
+  return t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+}
+function mdTable(rows) {
+  const head = mdCells(rows[0]);
+  const al = mdCells(rows[1]).map((c) => (/^:-*:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : ""));
+  const cell = (tag, c, i) => h(tag, { style: al[i] ? `text-align:${al[i]}` : null }, mdInline(c));
+  return h("div", { class: "md-tbl" }, h("table", null,
+    h("thead", null, h("tr", null, head.map((c, i) => cell("th", c, i)))),
+    h("tbody", null, rows.slice(2).map((r) => h("tr", null, head.map((_, i) => cell("td", mdCells(r)[i] || "", i)))))));
+}
+function mdBlocks(lines) {
+  const out = [];
+  let i = 0;
+  const special = (l, nx) => MD_FENCE.test(l) || /^\s{0,3}#{1,6}\s/.test(l) || /^\s*>/.test(l) || MD_ITEM.test(l)
+    || /^\s*([-*_])\1{2,}\s*$/.test(l) || (l.includes("|") && nx != null && MD_SEP.test(nx) && nx.includes("-"));
+  while (i < lines.length) {
+    const l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    const f = MD_FENCE.exec(l);
+    if (f) {
+      const body = []; i++;
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) body.push(lines[i++]);
+      i++;                                   // cierre (si el informe se cortó, no pasa nada)
+      const lang = f[1].toLowerCase();
+      if (lang === "chart") { const c = chartView(body.join("\n")); if (c) { out.push(c); continue; } }
+      out.push(h("div", { class: "md-code" }, lang && lang !== "chart" ? h("span", { class: "lang" }, lang) : null,
+        h("pre", null, h("code", null, body.join("\n")))));
+      continue;
+    }
+    if (l.includes("|") && i + 1 < lines.length && MD_SEP.test(lines[i + 1]) && lines[i + 1].includes("-")) {
+      const rows = [l, lines[i + 1]]; i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) rows.push(lines[i++]);
+      out.push(mdTable(rows)); continue;
+    }
+    const hd = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
+    if (hd) { out.push(h("h4", { class: "md-h" }, mdInline(hd[2]))); i++; continue; }
+    if (/^\s*([-*_])\1{2,}\s*$/.test(l)) { out.push(h("hr", null)); i++; continue; }
+    if (/^\s*>/.test(l)) {
+      const q = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ""));
+      out.push(h("blockquote", null, mdBlocks(q))); continue;
+    }
+    if (MD_ITEM.test(l)) {
+      const stack = [], roots = [];
+      while (i < lines.length) {
+        const m = MD_ITEM.exec(lines[i]);
+        if (!m) {
+          // continuación sangrada del elemento anterior
+          if (lines[i].trim() && /^\s{2,}\S/.test(lines[i]) && stack.length && !MD_FENCE.test(lines[i])) {
+            stack[stack.length - 1].li.append(" ", ...mdInline(lines[i].trim())); i++; continue;
+          }
+          break;
+        }
+        const ind = m[1].replace(/\t/g, "    ").length, ordered = /\d/.test(m[2]);
+        while (stack.length && stack[stack.length - 1].ind > ind) stack.pop();
+        let top = stack[stack.length - 1];
+        if (!top || top.ind < ind) {
+          const list = h(ordered ? "ol" : "ul", null);
+          if (top) top.li.append(list); else roots.push(list);
+          top = { ind, list, li: null }; stack.push(top);
+        }
+        const li = h("li", null, mdInline(m[3]));
+        top.list.append(li); top.li = li; i++;
+      }
+      out.push(...roots); continue;
+    }
+    const para = [l.trim()]; i++;
+    while (i < lines.length && lines[i].trim() && !special(lines[i], lines[i + 1])) para.push(lines[i++].trim());
+    out.push(h("p", null, mdInline(para.join("\n"))));
+  }
+  return out;
+}
+/* ```chart {type: bar|line, title, unit, data:[{label,value}] | series:[{name,data}]} → SVG con leyenda, tooltips y tabla.
+   Colores categóricos validados (azul, naranja, aguamarina, amarillo) en orden fijo; máximo 4 series. */
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs, ...kids) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null) e.setAttribute(k, v);
+  for (const kid of kids.flat()) if (kid != null) e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return e;
+}
+function niceMax(v) {
+  if (!(v > 0)) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+}
+function fmtNum(v) { return Math.abs(v) >= 1000 ? v.toLocaleString("es-ES", { maximumFractionDigits: 1 }) : String(Math.round(v * 100) / 100).replace(".", ","); }
+function chartView(raw) {
+  let spec;
+  try { spec = JSON.parse(raw); } catch (_) { return null; }
+  if (!spec || typeof spec !== "object") return null;
+  const clean = (d) => (Array.isArray(d) ? d : []).slice(0, 40).map((p) => ({ label: String((p && p.label) ?? ""), value: Number(p && p.value) })).filter((p) => isFinite(p.value));
+  const series = (Array.isArray(spec.series) ? spec.series : [{ name: "", data: spec.data }]).slice(0, 4)
+    .map((s) => ({ name: String((s && s.name) || ""), data: clean(s && s.data) })).filter((s) => s.data.length);
+  if (!series.length) return null;
+  const type = spec.type === "line" ? "line" : "bar";
+  const unit = spec.unit ? String(spec.unit) : "";
+  const labels = series[0].data.map((p) => p.label);
+  const n = labels.length;
+  const W = 640, H = 280, L = 52, R = 14, T = 14, B = n > 6 ? 78 : 40;
+  const pw = W - L - R, ph = H - T - B;
+  const hi = niceMax(Math.max(...series.flatMap((s) => s.data.map((p) => p.value)), 0));
+  const lo = Math.min(...series.flatMap((s) => s.data.map((p) => p.value)), 0);
+  const min = lo < 0 ? -niceMax(-lo) : 0;
+  const y = (v) => T + ph - ((v - min) / (hi - min)) * ph;
+  const x = (k) => L + (pw / n) * (k + 0.5);
+  const g = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", class: "chart-svg",
+    "aria-label": `${spec.title ? spec.title + ". " : ""}Gráfico de ${type === "line" ? "líneas" : "barras"} con ${n} puntos` });
+  for (let t = 0; t <= 4; t++) {
+    const v = min + ((hi - min) / 4) * t;
+    g.append(sv("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "grid" }), sv("text", { x: L - 6, y: y(v) + 4, class: "ax", "text-anchor": "end" }, fmtNum(v)));
+  }
+  g.append(sv("line", { x1: L, x2: W - R, y1: y(0), y2: y(0), class: "base" }));
+  labels.forEach((lb, k) => {
+    const t = lb.length > 14 ? lb.slice(0, 13) + "…" : lb;
+    g.append(n > 6 ? sv("text", { x: x(k), y: H - B + 14, class: "ax", "text-anchor": "end", transform: `rotate(-35 ${x(k)} ${H - B + 14})` }, t)
+      : sv("text", { x: x(k), y: H - B + 18, class: "ax", "text-anchor": "middle" }, t));
+  });
+  const tip = (s, p) => `${s.name ? s.name + " · " : ""}${p.label}: ${fmtNum(p.value)}${unit ? " " + unit : ""}`;
+  series.forEach((s, si) => {
+    const col = `var(--c${si + 1})`;
+    if (type === "bar") {
+      const slot = pw / n, bw = Math.max(4, Math.min(28, (slot * 0.7) / series.length - 2));
+      s.data.slice(0, n).forEach((p, k) => {
+        const bx = x(k) - (bw * series.length + 2 * (series.length - 1)) / 2 + si * (bw + 2);
+        const top = Math.min(y(p.value), y(0)), hgt = Math.max(1, Math.abs(y(p.value) - y(0))), r = Math.min(4, bw / 2, hgt);
+        g.append(sv("path", { d: `M${bx},${top + hgt} V${top + r} Q${bx},${top} ${bx + r},${top} H${bx + bw - r} Q${bx + bw},${top} ${bx + bw},${top + r} V${top + hgt} Z`, fill: col, class: "mk" }, sv("title", null, tip(s, p))));
+        if (series.length === 1 && n <= 12) g.append(sv("text", { x: bx + bw / 2, y: top - 5, class: "val", "text-anchor": "middle" }, fmtNum(p.value)));
+      });
+    } else {
+      const pts = s.data.slice(0, n).map((p, k) => [x(k), y(p.value), p]);
+      g.append(sv("polyline", { points: pts.map((q) => q[0] + "," + q[1]).join(" "), fill: "none", stroke: col, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+      pts.forEach(([px, py, p]) => g.append(sv("circle", { cx: px, cy: py, r: 4, fill: col, class: "dot" }, sv("title", null, tip(s, p)))));
+    }
+  });
+  const legend = series.length > 1 ? h("div", { class: "chart-leg" }, series.map((s, si) => h("span", null, h("i", { style: `background:var(--c${si + 1})` }), s.name || `Serie ${si + 1}`))) : null;
+  const table = h("details", { class: "chart-tbl" }, h("summary", null, "Ver como tabla"),
+    h("div", { class: "md-tbl" }, h("table", null,
+      h("thead", null, h("tr", null, h("th", null, ""), series.map((s) => h("th", null, (s.name || spec.title || "Valor") + (unit ? ` (${unit})` : ""))))),
+      h("tbody", null, labels.map((lb, k) => h("tr", null, h("td", null, lb), series.map((s) => h("td", null, s.data[k] ? fmtNum(s.data[k].value) : "")))))))); 
+  return h("figure", { class: "chart" }, spec.title ? h("figcaption", null, String(spec.title)) : null, legend, g, table);
+}
 /* Layout D del informe del PC: estado en una línea, chips (modelo, coste) y secciones plegables (Hecho abierta).
-   Entiende «- **Título:** texto», «**Título**» y «## Título»; si no hay secciones, enseña el texto tal cual. */
+   Entiende «**Título**», «## Título» y «- **Título:** texto» (solo con títulos de informe); el resto va como Markdown. */
+const REPORT_SECTIONS = /^(hecho|comprobado|decisiones|pr[oó]ximos pasos|qu[eé] revisar|resumen|notas|pendiente|problemas)$/i;
 function reportD(text, last) {
   const lines = String(text).split("\n");
   let foot = [], chips = [];
   const body = [];
+  let fenceOn = false;
   for (const l of lines) {
-    const m = /^\(Modelo: ([^;)]+)(?:; coste aproximado: ([\d.,]+ USD))?/.exec(l.trim());
+    if (/^\s*```/.test(l)) fenceOn = !fenceOn;
+    const m = !fenceOn && /^\(Modelo: ([^;)]+)(?:; coste aproximado: ([\d.,]+ USD))?/.exec(l.trim());
     if (m) { chips.push(m[1] + "", m[2] || ""); continue; }
-    if (/^Uso restante:/.test(l.trim())) { foot.push(l.trim()); continue; }
+    if (!fenceOn && /^Uso restante:/.test(l.trim())) { foot.push(l.trim()); continue; }
     body.push(l);
   }
   const secs = [], intro = [];
-  let cur = null;
+  let cur = null; fenceOn = false;
   for (const l of body) {
-    const m = /^\s*(?:[-*]\s+)?\*\*([^*]+?)\*\*:?\s*(.*)$/.exec(l) || /^#{1,4}\s+(.+?)\s*$/.exec(l);
-    const isHead = m && (l.startsWith("#") || /^\s*(?:[-*]\s+)?\*\*[^*]+?(:\*\*|\*\*:?\s*$)/.test(l));
-    if (isHead) { cur = { title: m[1].replace(/[:：]\s*$/, ""), lines: m[2] ? [m[2]] : [] }; secs.push(cur); }
+    if (/^\s*```/.test(l)) fenceOn = !fenceOn;
+    const m = !fenceOn && (/^\s*(?:[-*]\s+)?\*\*([^*]+?)\*\*:?\s*(.*)$/.exec(l) || /^#{1,4}\s+(.+?)\s*$/.exec(l));
+    const title = m ? m[1].replace(/[:：]\s*$/, "").trim() : "";
+    const bullet = m && /^\s*[-*]\s+/.test(l);
+    const isHead = m && (l.startsWith("#") || (bullet ? REPORT_SECTIONS.test(title) : /^\s*\*\*[^*]+?(:\*\*|\*\*:?\s*$)/.test(l)));
+    if (isHead) { cur = { title, lines: m[2] ? [m[2]] : [] }; secs.push(cur); }
     else if (cur) cur.lines.push(l); else intro.push(l);
   }
-  const rich = (ls) => {
-    const out = []; let ul = null;
-    for (const l of ls) {
-      const b = /^\s*[-*]\s+(.*)$/.exec(l);
-      if (b) { if (!ul) { ul = h("ul", null); out.push(ul); } ul.append(h("li", null, b[1])); }
-      else if (l.trim()) { ul = null; out.push(h("p", null, l.trim())); }
-    }
-    return out;
-  };
   const head = intro.join("\n").trim();
   const first = /^(.+?[.!?])(\s|$)/s.exec(head);
   const status = first ? first[1] : head.slice(0, 80);
   const rest = first ? head.slice(first[0].length).trim() : "";
   const realChips = [chips[0], chips[1]].filter(Boolean);
-  return h("div", { class: "txt rep" },
+  return h("div", { class: "txt rep md" },
     h("div", { class: "rep-st" }, h("b", null, status), realChips.map((c) => h("span", { class: "chip" }, c))),
-    rest ? h("div", { class: "rep-in" }, rich(rest.split("\n"))) : null,
-    secs.map((x, i) => { const body2 = rich(x.lines);
-      return body2.length ? h("details", { open: last && i === 0 }, h("summary", null, x.title), body2) : null; }),
+    rest ? h("div", { class: "rep-in" }, mdBlocks(rest.split("\n"))) : null,
+    secs.map((x, i) => { const body2 = mdBlocks(x.lines);
+      return body2.length ? h("details", { open: last && (i === 0 || secs.length <= 4) }, h("summary", null, x.title), body2) : null; }),
     foot.length ? h("div", { class: "rep-foot" }, foot.join(" · ")) : null);
 }
 /* agent_notes acumula la charla: entradas separadas por una línea «---»; las tuyas empiezan por «Tú · ». */
@@ -1385,23 +1583,26 @@ function openTask(t) {
         : t.agentModel && t.agent ? h("span", { class: "pill" }, `modelo ${modelLabel(t.agentModel)} (elegido por el PC)`) : null,
       t.agentCost || t.agentTokens ? h("span", { class: "pill", title: COST_HELP }, `PC: ${money(t.agentCost)}${t.agentTokens ? ` · ${fmtTokens(t.agentTokens)} tokens` : ""}`) : null,
       t.updated && h("span", null, `actualizada ${ago(t.updated)} (${t.updated.toLocaleDateString("es-ES")})`)),
+    h("div", { class: "task-cols" },
+    h("div", { class: "task-main" },
     t.agent === "esperando" && !state.demo ? answerForm(t) : null,
     t.agent === "trabajando" ? liveBlock(t) : null,
+    t.agentNotes || t.pr ? section("Charla con el PC", [t.agentNotes ? chatThread(t.agentNotes) : null,
+      t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null]) : null,
+    !state.demo && t.id && t.agent === "error" ? errorOptions(t) : null,
+    !state.demo && t.id && t.status === "revision" && t.agent !== "error" && (t.pr || t.agentBranch) ? changesForm(t) : null),
+    h("aside", { class: "task-side" },
     section("Qué se pidió", t.description ? h("p", null, t.description) : missing("Sin descripción. Añade «description» a la tarea en .board/tasks.yaml.")),
     section("Por qué", t.why ? h("p", null, t.why) : missing("No consta el motivo.")),
     subs.length ? section("Subtareas", [h("div", { class: "subsum" }, subtaskSummary(subs, done, openDecisions)), h("div", { class: "subs" }, subtaskList(subs))]) : null,
     t.notes ? section("Notas", h("p", null, t.notes)) : null,
     t.attachments && t.attachments.length ? section("Adjuntos", h("div", { class: "files" }, t.attachments.map((a) => attachmentView(t.repo, a)))) : null,
     t.agentRequest ? section("Cambios que has pedido", h("p", null, t.agentRequest)) : null,
-    t.agentNotes || t.pr ? section("Charla con el PC", [t.agentNotes ? chatThread(t.agentNotes) : null,
-      t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null]) : null,
     !state.demo && t.id ? section("Modelo para el PC", h("select", { class: "model", "aria-label": "Modelo para el PC",
       onchange: (e) => doSetModel(t.repo, t.id, e.target.value) }, modelOptions().map((o) => { if (o.value === t.model) o.selected = true; return o; }))) : null,
-    !state.demo && t.id && t.agent === "error" ? errorOptions(t) : null,
-    !state.demo && t.id && t.status === "revision" && t.agent !== "error" && (t.pr || t.agentBranch) ? changesForm(t) : null,
     !state.demo && t.id ? section("Mover a", h("div", { class: "move" }, STATUSES.filter((s) => s.key !== t.status).map((s) =>
       h("button", { class: "btn go", type: "button", style: `--sc:var(--s-${s.key})`, onclick: () => { closeTask(); doMove(t.repo, t.id, s.key); } },
-        s.key === "en_curso" ? (t.agent === "error" ? "En curso · empezar de cero" : "En curso · lanzar en el PC") : s.label)))) : null));
+        s.key === "en_curso" ? (t.agent === "error" ? "En curso · empezar de cero" : "En curso · lanzar en el PC") : s.label)))) : null))));
   const dlg = $("task-dlg");
   if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
   dlg.querySelector(".close").focus();
