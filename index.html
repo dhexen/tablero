@@ -181,6 +181,34 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   .top .actions{margin-left:0;width:100%}
   .top .actions .btn{flex:1}
 }
+/* Móvil: cabecera compacta, proyectos en franja con scroll y una columna a la vez con pestañas */
+.tabs,.menu-btn{display:none}
+@media (max-width:560px){
+  .wrap{padding-top:0;gap:12px}
+  .sticky{margin-top:0;padding-top:10px;padding-bottom:8px;gap:8px;max-height:none;overflow:visible}
+  .top{gap:6px 10px;flex-wrap:wrap}
+  .top h1{font-size:18px;flex:1;min-width:0}
+  .top .meta,.usage{display:none}
+  .menu-btn{display:inline-block;min-height:40px;min-width:44px}
+  .top .actions{display:none;flex-wrap:wrap}
+  .top .actions.open{display:flex}
+  .top .actions .btn{flex:1 1 45%;min-height:42px}
+  .projects{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity;padding-bottom:4px;margin:0 calc(-1*var(--px));padding-left:var(--px);padding-right:var(--px)}
+  .proj{flex:none;min-width:120px;max-width:200px;padding:6px 10px;scroll-snap-align:start}
+  .tools input[type=search]{flex:1 1 100%;max-width:none;font-size:16px;min-height:40px}
+  .tools .count{display:none}
+  .tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+  .tab{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 2px;min-height:44px;cursor:pointer;display:flex;flex-direction:column;align-items:center;font-size:12px;font-weight:500;line-height:1.2}
+  .tab b{font:600 14px var(--mono)}
+  .tab[aria-selected="true"]{border-color:var(--sc);box-shadow:inset 0 -3px 0 var(--sc);color:var(--sc)}
+  .board .col{display:none}
+  .board .col.active{display:flex}
+  .col .hint{display:none}
+  .card{padding:12px}
+  .card .head a,.card summary{padding:4px 0}
+  .card summary{min-height:28px}
+}
+
 .col.drop{outline:2px dashed var(--sc);outline-offset:-2px}
 .card[draggable="true"]{cursor:grab}
 .card.dragging{opacity:.45}
@@ -224,7 +252,8 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <h1>Tablero de proyectos</h1>
     <span class="meta" id="meta"></span>
     <div class="usage" id="usage" aria-label="Uso de la suscripción de Claude"></div>
-    <div class="actions">
+    <button class="btn menu-btn" id="btn-menu" type="button" aria-expanded="false" aria-controls="actions" aria-label="Más acciones">⋯</button>
+    <div class="actions" id="actions">
       <button class="btn primary" id="btn-new" type="button">+ Nueva tarea</button>
       <button class="btn" id="btn-addproj" type="button">+ Añadir proyecto</button>
       <button class="btn" id="btn-refresh" type="button">Actualizar</button>
@@ -239,6 +268,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <input type="search" id="search" placeholder="Buscar en títulos, descripciones, notas o IDs" aria-label="Buscar tareas">
     <span class="count" id="count"></span>
   </div>
+  <div class="tabs" id="tabs" role="tablist" aria-label="Estados"></div>
   </div>
 
   <div class="board" id="board"></div>
@@ -358,7 +388,7 @@ const PRIO = { alta: 0, high: 0, media: 1, medium: 1, baja: 2, low: 2 };
 const HUES = [222, 158, 28, 286, 192, 344, 96, 50];
 
 let config = { token: "", repos: [] };
-const state = { projects: [], problems: [], selected: null, query: "", demo: false, loading: false, loadedAt: null, showAllDone: false };
+const state = { projects: [], problems: [], selected: null, query: "", demo: false, loading: false, loadedAt: null, showAllDone: false, tab: "en_curso" };
 
 /* ---------- utilidades ---------- */
 const $ = (id) => document.getElementById(id);
@@ -1015,6 +1045,7 @@ function sortTasks(list, status) {
   return list.slice().sort((a, b) => (status === "pendiente" ? prio(a) - prio(b) : 0) || time(b) - time(a));
 }
 
+$("btn-menu").onclick = () => { const o = $("actions").classList.toggle("open"); $("btn-menu").setAttribute("aria-expanded", String(o)); };
 function renderTop() {
   $("btn-refresh").disabled = state.loading;
   $("btn-refresh").textContent = state.loading ? "Cargando…" : "Actualizar";
@@ -1216,10 +1247,17 @@ function closeTask() { const dlg = $("task-dlg"); if (dlg.open && dlg.close) dlg
 function renderBoard() {
   const tasks = visibleTasks();
   const board = $("board"); board.replaceChildren();
+  if (!STATUSES.some((x) => x.key === state.tab)) state.tab = STATUSES[0].key;
+  const tabs = $("tabs"); tabs.replaceChildren();
+  for (const s of STATUSES) {
+    const n = tasks.filter((t) => t.status === s.key).length;
+    tabs.append(h("button", { class: "tab", type: "button", role: "tab", style: `--sc:var(--s-${s.key})`, "aria-selected": String(state.tab === s.key),
+      onclick: () => { state.tab = s.key; renderBoard(); window.scrollTo({ top: 0 }); } }, s.label, h("b", null, n)));
+  }
   for (const s of STATUSES) {
     const list = sortTasks(tasks.filter((t) => t.status === s.key), s.key);
     const limit = s.key === "hecho" && !state.showAllDone ? DONE_VISIBLE : Infinity;
-    board.append(h("section", { class: "col", style: `--sc:var(--s-${s.key})`, "aria-label": s.label,
+    board.append(h("section", { class: "col" + (state.tab === s.key ? " active" : ""), style: `--sc:var(--s-${s.key})`, "aria-label": s.label,
         ondragover: (e) => { if (drag && drag.from !== s.key) { e.preventDefault(); e.currentTarget.classList.add("drop"); } },
         ondragleave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.classList.remove("drop"); },
         ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove("drop"); if (drag && drag.from !== s.key) doMove(drag.repo, drag.id, s.key); drag = null; } },
