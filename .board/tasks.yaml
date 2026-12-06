@@ -88,7 +88,8 @@ tasks:
     updated: 2026-12-06
     subtasks:
       - title: Averiguar por qué el agente no recogió la tarea tras reiniciar el PC
-        status: en_curso
+        status: hecho
+        notes: "Sin sesión iniciada el llavero de GNOME está cerrado y gh no daba credenciales a git. Arreglado con GH_TOKEN en ~/.config/tablero-agente/secretos. Probado tras reiniciar, con la tapa bajada y sin sesión (test, PR #1)."
       - title: Fase de análisis que escribe las subtareas en tasks.yaml
         status: pendiente
       - title: Preguntas con opciones y estado «esperando tu respuesta»
@@ -98,7 +99,7 @@ tasks:
       - title: Desplegable de proyecto sin proyecto preelegido
         status: pendiente
       - title: Aviso por ntfy cuando el agente arranca (para saber que está vivo tras reiniciar)
-        status: pendiente
+        status: hecho
   - id: T-007
     title: "Seguridad"
     description: "Hay un problema que me preocupa y es la seguridad.\nEste tablero es publico y todo el mundo lo puede ver? Si es asi, se debería proteger con contraseña. Además si alguien accede al codigo puede ver que hay un envio ntfy y saber que suscripcion tiene? Si es así, debería estar oculto o encriptado y también me preocupa que el pc tenga permisos para todo como hemos dado, porque si alguien entra sin permiso podría borrar todos los proyectos, cierto?"

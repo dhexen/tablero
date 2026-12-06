@@ -457,6 +457,16 @@ UPDATE_MARK = os.path.join(os.path.dirname(CONFIG_PATH), ".reinicio-por-actualiz
 
 def startup_report(cfg):
     """Comprueba el acceso a GitHub al arrancar y avisa por ntfy (salvo tras una autoactualización si todo va bien)."""
+    # Tras arrancar el PC la red tarda unos segundos: espero hasta 5 minutos a poder resolver github.com.
+    import socket
+    for _ in range(60):
+        try:
+            socket.getaddrinfo("github.com", 443)
+            break
+        except OSError:
+            time.sleep(5)
+    else:
+        log("Sin red tras 5 minutos de espera.")
     bad = []
     for repo in cfg["repos"]:
         try:
@@ -484,7 +494,8 @@ def self_update():
     try:
         before = git(HERE, "rev-parse", "HEAD").stdout.strip()
         git(HERE, "pull", "-q", "--ff-only", timeout=120)
-        if git(HERE, "rev-parse", "HEAD").stdout.strip() != before:
+        changed = git(HERE, "diff", "--name-only", before, "HEAD", "--", ".").stdout.strip()
+        if changed:
             log("Hay versión nueva del agente; reinicio.")
             open(UPDATE_MARK, "w").close()
             sys.exit(0)
