@@ -219,20 +219,26 @@ tasks:
   - id: T-012
     title: "Adjuntar archivos"
     description: "Estaría bien poder tener la opción de poder adjuntar archivos ya sean de muestra para indicar que quiero hacer en la petición o adjuntar archivos como respuesta de una tarea en revisión."
-    status: en_curso
+    status: revision
     updated: 2026-12-06
-    agent: trabajando
+    agent: hecho
     agent_model: sonnet
+    pr: "https://github.com/dhexen/tablero/pull/10"
+    agent_notes: "06/12 11:40 · Terminado. **T-012: ya se pueden adjuntar archivos, pero no lo he probado con GitHub ni con el agente.** Lo único que he comprobado es que el script de `index.html` y `agente.py` compilan sin errores de sintaxis y que el YAML de ejemplo con la lista de adjuntos se lee bien. No hay tests ni build en el repo.\n\n**Qué hace**\n- **Tablero** (`index.html`):\n  - El formulario de nueva tarea tiene un campo «Archivos de muestra».\n  - «Pedir cambios al PC» tiene otro de «Archivos de respuesta».\n  - La ficha muestra una sección «Adjuntos» con enlace y miniatura si es imagen.\n  - Cada archivo pesa como máximo 5 MB.\n- **Dónde se guardan:** en `.board/adjuntos/<id>/` del repo, con el mismo token y el mismo permiso Contents: Read and write de siempre. La tarea los lista en `attachments`, cada uno con `name`, `path` y `from` (`peticion` o `respuesta`).\n- **Agente** (`agente.py`): antes de lanzar a Claude copia los adjuntos de la rama por defecto a `.agente-adjuntos/<id>/`. Esa carpeta se añade a `.git/info/exclude`, así que no acaba en los commits. Luego añade las rutas al prompt de análisis, implementación, respuestas y cambios pedidos.\n- **Documentación:** el campo nuevo está en `CLAUDE.md` y `README.md`. En `agente/README.md` no he añadido nada.\n\n**Decisiones que he tomado**\n- Los adjuntos van en el repo y no en un servicio externo, para no depender de nada más. En un repo público serían públicos (lo he anotado en `README.md`).\n- Subo el archivo antes de guardar `tasks.yaml`. Si el guardado falla por un conflicto y se reintenta, el archivo no se vuelve a subir. En ese caso un archivo puede quedar huérfano en una carpeta de id antigua.\n- No hay botón para adjuntar a una tarea ya existente sin pedir cambios.\n- Los archivos no se borran al acabar la tarea.\n\n**Qué conviene revisar**\n- Crear una tarea con un archivo de muestra y comprobar que el agente lo ve en `.agente-adjuntos/`.\n- Pedir cambios con una imagen en una tarea en `revision` y ver que se muestra en la ficha.\n- La miniatura de imágenes: se descarga con el token y puede fallar sin avisar.\n\nApuntado en el CLAUDE.md para las próximas tareas:\n- index.html carga js-yaml desde CDN y no hay node_modules: para probar el JS solo se puede hacer `node --check` sobre el script extraído, y para el YAML usar python3 con yaml.\n\n(Modelo: sonnet; coste aproximado: 0.47 USD; tokens: 832 k (15 k de salida, 755 k leídos de caché))\nUso restante: 5 h 89 % (se renueva a las 15:10) · semana 93 % (se renueva el sábado a las 15:00)"
+    agent_session: "497dd30a-1825-4719-8647-8f2b710b4b32"
+    agent_branch: agente/t-012-adjuntar-archivos
+    agent_cost: 0.4744
+    agent_tokens: 831972
     subtasks:
       - title: "Definir campo attachments y carpeta .board/adjuntos"
-        status: pendiente
+        status: hecho
       - title: "Tablero: subir archivos en nueva tarea"
-        status: pendiente
+        status: hecho
       - title: "Tablero: adjuntar en revisión y pedir cambios"
-        status: pendiente
+        status: hecho
       - title: "Tablero: listar adjuntos en la ficha con vista previa"
-        status: pendiente
+        status: hecho
       - title: "Agente: pasar adjuntos a Claude en los prompts"
-        status: pendiente
+        status: hecho
       - title: "Documentar el campo en CLAUDE.md y READMEs"
-        status: pendiente
+        status: hecho
