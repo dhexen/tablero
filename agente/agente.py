@@ -112,8 +112,9 @@ def git(cwd, *args, check=True, timeout=600):
 def unquote(v):
     v = v.strip()
     if v.startswith('"'):
+        # Lee la cadena entre comillas hasta su cierre real: un « #» dentro del texto no es un comentario.
         try:
-            return json.loads(re.sub(r"\s+#.*$", "", v))
+            return json.JSONDecoder().raw_decode(v)[0]
         except ValueError:
             return v[1:-1]
     if v.startswith("'"):
@@ -315,12 +316,23 @@ def read_board(d, branch):
     return p.stdout if p.returncode == 0 else None
 
 
+def board_worktree(d):
+    """Carpeta aparte (git worktree) para editar el tablero sin tocar la carpeta donde trabaja Claude."""
+    wt = d + "__tablero"
+    if not os.path.isdir(os.path.join(wt, ".git")) and not os.path.isfile(os.path.join(wt, ".git")):
+        git(d, "worktree", "prune")
+        git(d, "worktree", "add", "-q", "-f", "--detach", wt)
+    return wt
+
+
 def commit_board(d, branch, tid, changes, message):
-    """Aplica cambios a una tarea en la rama por defecto y hace push, reintentando si alguien empujó a la vez."""
+    """Aplica cambios a una tarea en la rama por defecto y hace push, reintentando si alguien empujó a la vez.
+    Trabaja en un worktree aparte y sin rama (HEAD suelto): la carpeta de Claude sigue en su rama de trabajo."""
+    wt = board_worktree(d)
     for attempt in range(5):
-        git(d, "fetch", "-q", "origin")
-        git(d, "checkout", "-q", "-f", "-B", branch, f"origin/{branch}")
-        path = os.path.join(d, BOARD)
+        git(wt, "fetch", "-q", "origin")
+        git(wt, "checkout", "-q", "-f", "--detach", f"origin/{branch}")
+        path = os.path.join(wt, BOARD)
         with open(path, encoding="utf-8", newline="") as f:
             text = f.read()
         ch = changes(text) if callable(changes) else changes
@@ -331,9 +343,9 @@ def commit_board(d, branch, tid, changes, message):
             return
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(out)
-        git(d, "add", BOARD)
-        git(d, "commit", "-q", "-m", message)
-        p = git(d, "push", "-q", "origin", branch, check=False)
+        git(wt, "add", BOARD)
+        git(wt, "commit", "-q", "-m", message)
+        p = git(wt, "push", "-q", "origin", f"HEAD:refs/heads/{branch}", check=False)
         if p.returncode == 0:
             return
         err = (p.stderr or p.stdout or "").strip()
@@ -404,8 +416,9 @@ IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el
   {"subtareas": [{"title": "…", "status": "hecho"}]}
   ```"""
 
-ANSWERED = """He respondido a tus preguntas en el tablero. Así está ahora la tarea {tid}; mira las subtareas
-«Decidir» con `answer`:
+ANSWERED = """Seguimos con la tarea {tid}: o he respondido a tus preguntas en el tablero, o la sesión se cortó y te
+pido que continúes donde lo dejaste (mira qué hay ya hecho en la rama con git log). Así está ahora la tarea; las
+subtareas «Decidir» con `answer` son mis respuestas:
 
 ```yaml
 {block}
@@ -553,12 +566,14 @@ BOARD_URL = "https://dhexen.github.io/tablero/"
 
 def notify(cfg, title, msg, url=None, kind="ok", task=None):
     """Aviso al móvil con ntfy (https://ntfy.sh).
-    kind: inicio (silencioso), ok, pregunta y error (prioridad alta). task=(repo, id) enlaza a su ficha."""
+    kind: arranque (silencioso), inicio, ok, pregunta y error (prioridad alta). task=(repo, id) enlaza a su ficha.
+    Con prioridad baja (2) muchos móviles no enseñan el aviso: solo la usa el «agente en marcha»."""
     topic = cfg.get("ntfy_topic")
     if not topic:
         return
-    tags = {"inicio": ["robot"], "ok": ["white_check_mark"], "pregunta": ["question"], "error": ["warning"]}[kind]
-    priority = {"inicio": 2, "ok": 3, "pregunta": 4, "error": 4}[kind]
+    tags = {"arranque": ["robot"], "inicio": ["robot"], "ok": ["white_check_mark"], "pregunta": ["question"],
+            "error": ["warning"]}[kind]
+    priority = {"arranque": 2, "inicio": 3, "ok": 3, "pregunta": 4, "error": 4}[kind]
     board = BOARD_URL + (f"#tarea={task[0]}:{task[1]}" if task else "")
     actions = []
     if url:
@@ -601,8 +616,12 @@ def checkout_work_branch(d, base, tid, title, existing=None):
     return branch
 
 
-def save_branch(d, base, tid, what):
+def save_branch(d, base, tid, what, branch=None):
     """Commit de lo que Claude dejó sin commit (sin tocar el tablero). Devuelve cuántos commits lleva la rama."""
+    head = git(d, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    if branch and head != branch:
+        raise RuntimeError(f"La carpeta de trabajo está en «{head}» y no en la rama de la tarea «{branch}»; "
+                           "no subo nada para no mezclar cambios.")
     # El tablero se deja como estaba en el punto del que salió la rama, para que el pull request no lo toque
     # (la rama principal puede ir por delante si la tarea se retomó tras preguntar).
     fork = git(d, "merge-base", "HEAD", f"origin/{base}").stdout.strip()
@@ -616,7 +635,7 @@ def save_branch(d, base, tid, what):
 
 def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, questions, plan, note, model):
     """Deja las preguntas en la tarea, guarda el avance y espera a que se respondan desde el tablero."""
-    if save_branch(d, base, tid, "avance antes de preguntar"):
+    if save_branch(d, base, tid, "avance antes de preguntar", branch):
         git(d, "push", "-q", "-u", "origin", branch)
     stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
     notes = f"{stamp} · Necesito que decidas {'esto' if len(questions) == 1 else 'estas cosas'} para seguir. {note}"[:4000]
@@ -634,7 +653,7 @@ def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, q
 
 
 def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, cost, model=None):
-    ahead = save_branch(d, base, tid, "cambios sin commit")
+    ahead = save_branch(d, base, tid, "cambios sin commit", branch)
     pr = None
     if ahead:
         git(d, "push", "-q", "-u", "origin", branch)
@@ -654,7 +673,17 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, co
             ch["agent_model"] = model
         ch.update(subtasks_change(text, tid, subs))
         return ch
-    commit_board(d, default, tid, changes, f"Agente: {tid} a revisión")
+    try:
+        commit_board(d, default, tid, changes, f"Agente: {tid} a revisión")
+    except Exception as e:
+        # El trabajo ya está en la rama y en el pull request: que un fallo al escribir el informe no lo oculte.
+        log(f"{repo} {tid}: no he podido guardar el informe completo ({e}); guardo lo esencial")
+        commit_board(d, default, tid,
+                     {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_session": None,
+                      "agent_branch": None, "updated": today(),
+                      "agent_notes": f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. No he podido "
+                                     "guardar aquí el informe completo: está en el pull request."},
+                     f"Agente: {tid} a revisión")
     notify(cfg, f"{tid} · {'lista para revisar' if ok else 'terminó con problemas'}",
            f"{repo.split('/')[1]}: {title}\n\n{first_lines(report)}", pr, kind="ok" if ok else "error",
            task=(repo, tid))
@@ -670,6 +699,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
     notify(cfg, f"{tid} · el PC {'retoma la tarea' if resuming else 'ha empezado'}", f"{repo.split('/')[1]}: {title}",
            kind="inicio", task=(repo, tid))
     cost = 0.0
+    branch = None
     try:
         git(d, "fetch", "-q", "origin")
         branch = checkout_work_branch(d, base, tid, title, fields.get("agent_branch") if resuming else None)
@@ -706,6 +736,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             r = run_claude(cfg, d, RULES.format(block=current_block(d, default, tid), **fmt) + "\n\n" + IMPLEMENT,
                            model=model)
         cost += r["cost"]
+        session = r["session"] or session
         log(f"{repo} {tid}: Claude terminó ({'bien' if r['ok'] else 'con error'})")
         data, report = extract_json(r["text"])
         questions = clean_questions(data.get("preguntas"))
@@ -716,9 +747,17 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                clean_subtasks(data.get("subtareas")), cost, model)
     except Exception as e:
         log(f"{repo} {tid}: error: {e}\n{traceback.format_exc()}")
+        # Guardo la sesión y la rama: desde la ficha se puede «Reintentar donde se quedó» sin empezar de cero.
+        try:
+            if branch and save_branch(d, base, tid, "avance antes del fallo", branch):
+                git(d, "push", "-q", "-u", "origin", branch, check=False)
+        except Exception as e3:
+            log(f"No he podido guardar el avance en la rama: {e3}")
         try:
             commit_board(d, default, tid,
-                         {"status": "revision", "agent": "error", "agent_notes": f"El agente falló: {e}"[:4000],
+                         {"status": "revision", "agent": "error", "agent_session": session, "agent_branch": branch,
+                          "agent_notes": (f"El agente falló: {e}"
+                                          + (f"\n\nEl trabajo hecho está en la rama {branch}." if branch else ""))[:4000],
                           "updated": today()},
                          f"Agente: {tid} falló")
         except Exception as e2:
@@ -850,7 +889,7 @@ def startup_report(cfg):
                + "\n\nRevisa GH_TOKEN en ~/.config/tablero-agente/secretos.", kind="error")
     elif not after_update:
         notify(cfg, "Agente del tablero en marcha", f"{len(cfg['repos'])} repos accesibles. Esperando tareas.",
-               kind="inicio")
+               kind="arranque")
 
 
 def self_update():

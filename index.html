@@ -493,7 +493,10 @@ function appendTask(text, fields) {
    sangradas, no se tocan). `null` borra el campo. */
 function unquoteYaml(v) {
   v = v.trim();
-  if (v.startsWith('"')) { try { return JSON.parse(v.replace(/\s+#.*$/, "")); } catch (_) { return v.slice(1, -1); } }
+  if (v.startsWith('"')) {
+    try { return JSON.parse(v); } catch (_) {}
+    try { return JSON.parse(v.replace(/\s+#[^"]*$/, "")); } catch (_) { return v.slice(1, -1); }
+  }
   if (v.startsWith("'")) return v.slice(1, v.lastIndexOf("'")).replace(/''/g, "'");
   return v.replace(/\s+#.*$/, "");
 }
@@ -585,6 +588,34 @@ async function moveTask(repo, id, to) {
       if (!e.conflict || attempt >= 3) throw e;
     }
   }
+}
+
+/* Reintentar una tarea que falló: vuelve a la cola conservando la sesión y la
+   rama del agente, para que Claude continúe donde lo dejó en vez de empezar de cero. */
+async function retryTask(repo, id) {
+  for (let attempt = 1; ; attempt++) {
+    const { sha, text } = await fetchBoardFile(repo, config.token);
+    const doc = jsyaml.load(text);
+    const t = (doc.tasks || []).find((x) => x && String(x.id) === id);
+    if (!t) throw new Error(`La tarea ${id} ya no está en ${repo}.`);
+    const out = setTaskFields(text, id, { status: "en_curso", agent: "cola", updated: todayISO() });
+    try {
+      await putBoardFile(repo, config.token, out, sha, `Tablero: ${id} reintentar donde se quedó (en cola para el PC)`);
+      return { text: out };
+    } catch (e) {
+      if (!e.conflict || attempt >= 3) throw e;
+    }
+  }
+}
+async function doRetry(repo, id) {
+  toast(`Poniendo ${id} otra vez en cola…`);
+  try {
+    const r = await retryTask(repo, id);
+    const i = state.projects.findIndex((p) => p.repo === repo);
+    if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
+    renderAll();
+    toast(`${id} en cola: el PC seguirá donde lo dejó en un minuto o dos.`);
+  } catch (e) { toast(e.message); }
 }
 
 /* Respuestas a las preguntas del agente: cada subtarea «Decidir» respondida pasa a
@@ -679,6 +710,7 @@ function parseBoard(text, repo) {
       agentModel: t.agent_model != null ? fold(t.agent_model) : "",
       pr: t.pr != null ? String(t.pr) : "",
       agentNotes: t.agent_notes != null ? String(t.agent_notes).trim() : "",
+      agentSession: t.agent_session != null ? String(t.agent_session) : "",
     };
   });
   const latest = tasks.reduce((m, t) => (t.updated && (!m || t.updated > m) ? t.updated : m), null);
@@ -906,9 +938,12 @@ function openTask(t) {
       t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null]) : null,
     !state.demo && t.id ? section("Modelo para el PC", h("select", { class: "model", "aria-label": "Modelo para el PC",
       onchange: (e) => doSetModel(t.repo, t.id, e.target.value) }, modelOptions().map((o) => { if (o.value === t.model) o.selected = true; return o; }))) : null,
+    !state.demo && t.id && t.agent === "error" && t.agentSession ? section("El PC falló", h("div", { class: "move" },
+      h("button", { class: "btn primary", type: "button", onclick: () => { closeTask(); doRetry(t.repo, t.id); } }, "Reintentar donde se quedó"),
+      h("span", { class: "missing" }, "o «En curso» abajo para empezar de cero"))) : null,
     !state.demo && t.id ? section("Mover a", h("div", { class: "move" }, STATUSES.filter((s) => s.key !== t.status).map((s) =>
       h("button", { class: "btn go", type: "button", style: `--sc:var(--s-${s.key})`, onclick: () => { closeTask(); doMove(t.repo, t.id, s.key); } },
-        s.key === "en_curso" ? "En curso · lanzar en el PC" : s.label)))) : null));
+        s.key === "en_curso" ? (t.agent === "error" && t.agentSession ? "En curso · empezar de cero" : "En curso · lanzar en el PC") : s.label)))) : null));
   const dlg = $("task-dlg");
   if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
   dlg.querySelector(".close").focus();
