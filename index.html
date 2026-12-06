@@ -135,18 +135,22 @@ a{color:var(--accent)}
 .card button.title{all:unset;font-weight:500;overflow-wrap:anywhere;cursor:pointer;border-radius:4px}
 .card button.title:hover{text-decoration:underline}
 .card button.title:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.task-dlg{width:calc(100vw - 32px);height:calc(100vh - 32px);max-width:none;max-height:none}
+.task-dlg{width:min(680px,calc(100vw - 32px));max-height:calc(100vh - 48px)}
+.task-dlg.expandido{width:calc(100vw - 32px);height:calc(100vh - 32px);max-width:none;max-height:none}
 .task-dlg[open]{display:block;overflow:auto}
-.task-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,340px);gap:24px;align-items:start}
+.task-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;align-items:start}
+.task-dlg.expandido .task-cols{grid-template-columns:minmax(0,1fr) minmax(260px,340px)}
 .task-main,.task-side{display:flex;flex-direction:column;gap:16px;min-width:0}
-.task-side{position:sticky;top:56px}
-@media (max-width:900px){.task-cols{grid-template-columns:minmax(0,1fr)}.task-side{position:static}}
+.task-dlg.expandido .task-side{position:sticky;top:56px}
+@media (max-width:900px){.task-dlg.expandido .task-cols{grid-template-columns:minmax(0,1fr)}.task-dlg.expandido .task-side{position:static}}
 .task{display:flex;flex-direction:column;gap:14px;padding:18px clamp(16px,3vw,32px) 28px;max-width:1500px;margin:0 auto}
 .task .head{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted)}
 .task .head{position:sticky;top:0;z-index:3;background:var(--surface);padding:10px 0;border-bottom:1px solid var(--line)}
 .task .head a{color:inherit;font-weight:500}
 .task .head .id{font-family:var(--mono)}
 .task .close{margin-left:auto;padding:2px 9px}
+.task .expand{margin-left:auto;padding:2px 9px}
+.task .expand + .close{margin-left:0}
 .task h2{margin:0;font-size:19px;font-weight:600;overflow-wrap:anywhere}
 .task .meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;color:var(--muted)}
 .task .pill.status{border-color:var(--sc);color:var(--sc);font-weight:500}
@@ -249,6 +253,8 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   .task-dlg{width:calc(100vw - 16px);height:calc(100dvh - 16px);max-height:none}
   .task{padding:0 16px 22px}
   .task .head{position:sticky;top:0;z-index:2;background:var(--surface);margin:0 -16px;padding:10px 16px;border-bottom:1px solid var(--line)}
+  .task .expand{display:none}
+  .task .expand + .close{margin-left:auto}
   .task .close{width:44px;height:44px;padding:0;font-size:20px;flex:none;border-radius:50%}
   /* Dos pantallas: lista de proyectos y, al elegir uno, su tablero con botón para volver */
   .projects{flex-direction:column;flex-wrap:nowrap;gap:10px}
@@ -883,6 +889,7 @@ function mergeOptions(repo, id, e) {
     h("button", { class: `btn${primary ? " primary" : ""}`, type: "button", onclick }, label), h("small", null, help));
   $("task-body").replaceChildren(h("div", { class: "task" },
     h("div", { class: "head" }, h("span", null, `${id} · pasar a Hecho`), h("span", { class: "spacer" }),
+      h("button", { class: "btn ghost expand", type: "button", "aria-pressed": "false", title: "Expandir a todo el ancho", onclick: toggleExpand }, "⤢ Expandir"),
       h("button", { class: "btn ghost close", type: "button", "aria-label": "Cerrar", onclick: closeTask }, "✕")),
     h("h2", null, "No he podido fusionar el pull request"),
     h("p", null, e.message),
@@ -1572,6 +1579,7 @@ function openTask(t) {
       h("span", { class: "dot", style: `--pc:${colorOf(t.repo)}` }),
       h("a", { href: `https://github.com/${t.repo}`, target: "_blank", rel: "noopener" }, t.projectName),
       t.id && h("span", { class: "id" }, t.id),
+      h("button", { class: "btn ghost expand", type: "button", "aria-pressed": "false", title: "Expandir a todo el ancho", onclick: toggleExpand }, "⤢ Expandir"),
       h("button", { class: "btn ghost close", type: "button", "aria-label": "Cerrar", onclick: closeTask }, "✕")),
     h("h2", { id: "task-dlg-title" }, t.title),
     h("div", { class: "meta" },
@@ -1604,6 +1612,7 @@ function openTask(t) {
       h("button", { class: "btn go", type: "button", style: `--sc:var(--s-${s.key})`, onclick: () => { closeTask(); doMove(t.repo, t.id, s.key); } },
         s.key === "en_curso" ? (t.agent === "error" ? "En curso · empezar de cero" : "En curso · lanzar en el PC") : s.label)))) : null))));
   const dlg = $("task-dlg");
+  dlg.classList.remove("expandido");
   if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
   dlg.querySelector(".close").focus();
 }
@@ -1653,6 +1662,12 @@ function answerForm(t) {
       h("p", { class: "intro" }, open.length === 1 ? "Responde y el PC seguirá con la tarea." : `Responde a las ${open.length} preguntas y el PC seguirá con la tarea.`),
       sets,
       h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Responder y continuar"), err)));
+}
+function toggleExpand(e) {
+  const on = $("task-dlg").classList.toggle("expandido"), b = e.currentTarget;
+  b.setAttribute("aria-pressed", String(on));
+  b.title = on ? "Volver al tamaño normal" : "Expandir a todo el ancho";
+  b.textContent = on ? "⤡ Reducir" : "⤢ Expandir";
 }
 function closeTask() { const dlg = $("task-dlg"); if (dlg.open && dlg.close) dlg.close(); else dlg.removeAttribute("open"); }
 function renderBoard() {
