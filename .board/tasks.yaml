@@ -248,3 +248,13 @@ tasks:
     status: en_curso
     updated: 2026-12-06
     agent: trabajando
+    agent_model: sonnet
+    subtasks:
+      - title: "Prompts con más autonomía (como en VS Code)"
+        status: pendiente
+      - title: "Acumular el historial de informes en agent_notes"
+        status: pendiente
+      - title: "Hilo de charla con burbujas en la ficha"
+        status: pendiente
+      - title: "Documentar qué puede y qué no el agente"
+        status: pendiente
