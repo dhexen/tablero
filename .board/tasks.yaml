@@ -23,10 +23,10 @@ tasks:
     title: Mostrar subtareas y decisiones abiertas en las tarjetas
     description: "Cada tarjeta enseña el progreso de sus subtareas (p. ej. 2/5) y una lista desplegable; las subtareas «Decidir: …» se marcan como decisión abierta."
     why: "Algunas tareas tienen varios pasos o decisiones que tomar, y con solo el título no se veía qué faltaba."
-    status: revision
+    status: hecho
     area: frontend
     notes: "Campo opcional `subtasks` en cada tarea (title, status o done, notes). Las que empiezan por «Decidir» salen marcadas. Probar con los repos reales."
-    updated: 2026-12-05
+    updated: 2026-12-06
     subtasks:
       - title: Leer `subtasks` del YAML
         status: hecho
