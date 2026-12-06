@@ -40,9 +40,9 @@ tasks:
     title: Ficha de la tarea al pulsar la tarjeta
     description: "Al pulsar una tarjeta se abre una ficha con qué se pidió (description), por qué (why), las subtareas con sus notas, las notas y el estado. Se cierra con Esc, con la X o pulsando fuera."
     why: "Desde la tarjeta no se veía el contexto de la tarea; hace falta saber qué se pidió y por qué sin abrir el repo."
-    status: revision
+    status: hecho
     area: frontend
-    updated: 2026-12-05
+    updated: 2026-12-06
   - id: T-004
     title: Crear tareas nuevas desde el tablero (también desde el móvil)
     description: "Botón «Nueva tarea» en el tablero: eliges proyecto, escribes título, qué se pide, por qué y prioridad, y se añade como pendiente al .board/tasks.yaml de ese repo con un commit vía la API de GitHub."
