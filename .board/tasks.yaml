@@ -10,7 +10,7 @@
 #     updated: 2026-12-05
 project: tablero
 description: "Tablero kanban que lee .board/tasks.yaml de todos los repos vía la API de GitHub"
-updated: 2026-12-05
+updated: 2026-12-06
 tasks:
   - id: T-001
     title: Tablero kanban que lee los tasks.yaml de cada repo
@@ -79,4 +79,9 @@ tasks:
         status: hecho
       - title: Instalarlo en el PC Linux y probar con una tarea real
         status: hecho
+  - id: T-006
+    title: "mejoras"
+    description: "Me gustaría que cuando se pida algo en alguno de los proyectos, primero se analice la petición y se divida o no en diferentes subtasks y se actualice la tarea y luego empiece a hacerla"
+    status: pendiente
+    updated: 2026-12-06
 
