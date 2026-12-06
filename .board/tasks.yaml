@@ -187,13 +187,11 @@ tasks:
   - id: T-010
     title: "Mejoras"
     description: "Quiero que el menu de arriba se quede fijo aunque se haga scroll.\nProyectos y el box de buscar se tienen que ver siempre"
-    status: revision
+    status: hecho
     updated: 2026-12-06
     agent: hecho
     agent_model: sonnet
     pr: "https://github.com/dhexen/tablero/pull/6"
     agent_notes: "06/12 08:20 · Terminado. La cabecera, los proyectos y el buscador se quedan fijos arriba al hacer scroll. El cambio está en `index.html` y en el commit `c54e011`.\n\n**Qué he hecho**\n- He envuelto la cabecera (título y botones), el banner, la fila de proyectos y el buscador en un único contenedor `.sticky`.\n- El contenedor lleva `position:sticky; top:0`, fondo `var(--bg)` y una línea inferior. Va con `z-index:5`, por debajo del toast (10) y de los `<dialog>`, que van en la capa superior.\n- Ocupa todo el ancho de la ventana, y las tarjetas no se ven por debajo.\n- Para que no tape el contenido, tiene `max-height:55vh` con scroll interno. Así, en pantallas pequeñas o con muchos proyectos, el tablero sigue visible.\n- Para el ancho completo he añadido la variable CSS `--px` en `.wrap`, con el mismo padding horizontal de antes.\n\n**Qué he comprobado**\n- Solo he revisado el HTML y el CSS resultantes con `git diff`.\n- No hay tests ni build en el proyecto, y no he abierto el tablero en un navegador.\n\n**Qué conviene revisar**\n- Abrir el tablero en el navegador. Hay que ver cómo queda la cabecera en móvil y con muchos proyectos, y si el límite de 55vh te parece bien.\n- Comprobar que en tema claro y oscuro se ve bien el borde inferior.\n\n(Modelo: sonnet; coste aproximado: 0.19 USD; tokens: 394 k (4 k de salida, 362 k leídos de caché))\nUso restante: 5 h 83 % (se renueva a las 10:00) · semana 94 % (se renueva el sábado a las 15:00)"
-    agent_session: "1f1a1a21-0f7d-4dda-8907-11b3bda5fd30"
-    agent_branch: agente/t-010-mejoras
     agent_cost: 0.1934
     agent_tokens: 394214
