@@ -55,18 +55,9 @@ DEFAULTS = {
     # implementar («modelo» en su JSON); un campo `model` en la tarea, puesto desde el tablero, manda sobre eso.
     "models": {"plan": "sonnet", "default": "sonnet", "allowed": ["haiku", "sonnet", "opus"]},
     "model_guide": True,         # mantiene la pauta de modelos en el CLAUDE.md de cada repo (rama por defecto)
-    # Seguridad: Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente) y con
-    # estas órdenes bloqueadas aunque vaya con --dangerously-skip-permissions. "claude_github": true se las devuelve.
+    # Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente). No hay lista de órdenes bloqueadas:
+    # Claude puede hacer lo mismo que en VS Code. "claude_github": true le da además tus credenciales de GitHub.
     "claude_github": False,
-    "claude_deny": [
-        "Bash(git push:*)", "Bash(git remote:*)", "Bash(git credential:*)", "Bash(git config --global:*)",
-        "Bash(gh:*)", "Bash(sudo:*)", "Bash(su:*)",
-        "Bash(rm -rf /:*)", "Bash(rm -rf ~:*)", "Bash(rm -rf $HOME:*)", "Bash(rm -rf ..:*)",
-        "Bash(systemctl:*)", "Bash(crontab:*)",
-        "Read(~/.config/tablero-agente/**)", "Read(~/.config/gh/**)", "Read(~/.git-credentials)",
-        "Read(~/.ssh/**)", "Read(~/.gnupg/**)", "Read(~/.local/share/keyrings/**)",
-        "Edit(~/.config/**)", "Edit(~/.ssh/**)", "Edit(~/.bashrc)", "Edit(~/.profile)", "Edit(~/.gitconfig)",
-    ],
     "ntfy_token": "",            # opcional: token de acceso de ntfy (mejor como NTFY_TOKEN=… en secretos)
     # Uso de la suscripción (5 h y semanal) para el tablero: se publica en uso.json de la rama «usage_branch» del
     # repo «usage_repo» (vacío: el de la lista llamado «tablero»), tras cada ejecución de Claude y, si no hay
@@ -207,11 +198,6 @@ def claude_env(cfg):
     env.update({"GIT_CONFIG_COUNT": str(n + len(extra)), "GIT_TERMINAL_PROMPT": "0",
                 "GH_CONFIG_DIR": os.path.join(empty, "gh"), "GH_PROMPT_DISABLED": "1"})
     return env
-
-
-def claude_settings_args(cfg):
-    deny = [str(r) for r in cfg.get("claude_deny") or []]
-    return ["--settings", json.dumps({"permissions": {"deny": deny}})] if deny else []
 
 
 def run(args, cwd=None, check=True, timeout=600, input=None, env=None):
@@ -949,8 +935,7 @@ def stop_requested(repo, branch, tid):
 
 def run_claude(cfg, d, prompt, session=None, model=None):
     """Lanza Claude Code sin supervisión. Devuelve {ok, text, session, cost, tokens, out, cache, limits}."""
-    args = [cfg["claude"], "-p", prompt, "--output-format", "stream-json", "--verbose", *cfg.get("claude_args", []),
-            *claude_settings_args(cfg)]
+    args = [cfg["claude"], "-p", prompt, "--output-format", "stream-json", "--verbose", *cfg.get("claude_args", [])]
     if model:
         args += ["--model", model]
     if session:
@@ -1637,7 +1622,7 @@ def check(cfg):
         f"Falta GH_TOKEN en {SECRETS_PATH}: tras reiniciar sin iniciar sesión, git no podrá acceder a GitHub")
     if shutil.which(cfg["claude"]):
         try:
-            p = run([cfg["claude"], "-p", "Responde solo: OK", "--output-format", "json", *claude_settings_args(cfg)],
+            p = run([cfg["claude"], "-p", "Responde solo: OK", "--output-format", "json"],
                     check=False, timeout=180, env=claude_env(cfg), cwd=os.path.expanduser("~"))
             try:
                 data = json.loads(p.stdout.strip())
@@ -1653,7 +1638,6 @@ def check(cfg):
         p = run(["gh", "api", "user", "--jq", ".login"], check=False, timeout=60)
         say(p.returncode == 0, f"gh accede a GitHub como {p.stdout.strip()}" if p.returncode == 0 else
             "gh no accede a GitHub: revisa GH_TOKEN en secretos o ejecuta «gh auth login»")
-    say(bool(cfg.get("claude_deny")), f"Claude con {len(cfg.get('claude_deny') or [])} órdenes bloqueadas (claude_deny)")
     if cfg.get("claude_github"):
         say(True, "AVISO: «claude_github» activado: Claude tiene tus credenciales de GitHub")
     elif cfg["repos"]:

@@ -57,7 +57,7 @@ Ver también [la sección de seguridad del README principal](../README.md#seguri
 - `gh` ve una configuración vacía, sin sesión;
 - git no tiene ayudante de credenciales ni puede preguntar contraseñas.
 
-Además, aunque va con `--dangerously-skip-permissions`, le quedan bloqueadas las órdenes de `claude_deny`: `git push`, `gh`, `sudo`, `rm -rf /` o `~`, y leer `~/.config/tablero-agente`, `~/.ssh`, `~/.config/gh`… Puede hacer commits en su rama, nada más. `python3 agente.py --comprobar` verifica que Claude no puede hacer push. Si algún día necesitas que Claude use GitHub, pon `"claude_github": true`. No es recomendable.
+No hay órdenes bloqueadas (ya no existe `claude_deny`): va con `--dangerously-skip-permissions` y puede hacer lo mismo que en VS Code. Lo único que no tiene son tus credenciales de GitHub (el push y el pull request los hace el agente); `"claude_github": true` se las da. `python3 agente.py --comprobar` indica si Claude puede o no hacer push.
 
 Esto es un cinturón, no una jaula: Claude corre con tu usuario y un comando enrevesado podría saltarse las reglas. Por eso el muro de verdad son el token sin Administration y la protección de ramas.
 
@@ -81,8 +81,7 @@ contesta a mitad (solo puede dejar preguntas «Decidir: …») y que corta a los
 hacer la tarea completa (buscar, escribir, probar, comprobar) sin pedir permiso.
 Además usa lo mismo que VS Code: `claude -p` carga el CLAUDE.md del repo, tus ajustes y skills de usuario, y los
 prompts le piden razonar a fondo, invocar skills, delegar en subagentes (en paralelo si procede), revisar su propio
-diff antes de acabar y diagnosticar los fallos en vez de recortar la tarea. Lo único que se mantiene recortado son
-las órdenes de `claude_deny` (push, gh, sudo…) y, salvo que fijes `model` en la tarea, el modelo lo elige el análisis.
+diff antes de acabar y diagnosticar los fallos en vez de recortar la tarea. Salvo que fijes `model` en la tarea, el modelo lo elige el análisis.
 
 ## Charla de la tarea
 

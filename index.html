@@ -1472,7 +1472,13 @@ $("btn-config").addEventListener("click", openConfig);
 $("btn-refresh").addEventListener("click", refresh);
 $("cfg-cancel").addEventListener("click", closeConfig);
 // Pulsar fuera de la ficha (en el fondo oscuro) la cierra; Esc ya la cierra el navegador.
-$("task-dlg").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeTask(); });
+/* Clic fuera de la ficha = cerrarla, salvo que haya algo escrito (respuesta, cambios pedidos…): ahí no se pierde nada.
+   Además el clic tiene que empezar y acabar fuera (soltar fuera tras seleccionar texto no cuenta). */
+const taskDirty = () => [...$("task-dlg").querySelectorAll("textarea, input[type=text], input:not([type])")].some((x) => x.value.trim()) || !!$("task-dlg").querySelector("fieldset input[type=radio]:checked");
+let dlgDown = false;
+$("task-dlg").addEventListener("mousedown", (e) => { dlgDown = e.target === e.currentTarget; });
+$("task-dlg").addEventListener("click", (e) => { if (e.target === e.currentTarget && dlgDown && !taskDirty()) closeTask(); });
+$("task-dlg").addEventListener("cancel", (e) => { if (taskDirty() && !confirm("Tienes texto sin enviar. ¿Cerrar y perderlo?")) e.preventDefault(); });
 $("search").addEventListener("input", (e) => { state.query = e.target.value; renderBoard(); });
 $("cfg-clear").addEventListener("click", () => {
   config = { token: "", repos: [] };
