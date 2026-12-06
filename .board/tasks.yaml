@@ -109,27 +109,26 @@ tasks:
   - id: T-008
     title: "Diferentes modelos"
     description: "Me gustaría que en todos los proyectos se elija el modelo correcto para hacer cada tarea para no gastar tokens innecesarios."
-    status: en_curso
+    status: revision
     updated: 2026-12-06
-    agent: trabajando
-    agent_session: "7bc1e0d3-a445-4898-beb2-0accd15a3b01"
-    agent_branch: agente/t-008-diferentes-modelos
-    agent_notes: "06/12 05:47 · Necesito que decidas esto para seguir. Plan: el agente ya trabaja en todos los repos, así que el modelo se elige ahí, por fases:\n\n- **Análisis** con un modelo barato configurable (`models.plan` en la config del agente, por defecto Sonnet). Además de las subtareas, devuelve en el JSON un campo `\"modelo\"` (haiku, sonnet u opus) según lo difícil que sea la tarea.\n- **Implementación** con el modelo que proponga el análisis. Se le pasa a `claude --model …`, también al retomar con `--resume`. El modelo se guarda en la tarea (`agent_model`) para que se mantenga tras una pregunta y se vea en la tarjeta. Si la tarea trae un campo `model` puesto a mano, ese manda.\n- **Subagentes**: en el prompt de implementación se le pide usar subagentes con Haiku para búsquedas y tareas mecánicas.\n- **Tablero**: un selector opcional de modelo (Automático, Haiku, Sonnet, Opus) en la ficha y en «Nueva tarea». La tarjeta muestra el modelo usado y el informe incluye el modelo y el coste.\n- **Documentación**: README y config de ejemplo.\n\nSolo tengo una duda de alcance: si «todos los proyectos» incluye también las sesiones que abres tú a mano en cada repo."
+    agent: hecho
+    agent_notes: "06/12 05:53 · Terminado. He hecho que cada tarea se trabaje con el modelo que necesita, más una pauta de modelos para las sesiones que abres a mano (lo que elegiste). Lo he probado con un Claude simulado y repos locales; con el Claude y el GitHub reales todavía no ha corrido.\n\n**Cómo elige el agente** (`agente/agente.py`)\n- **Análisis:** siempre con un modelo barato, Sonnet por defecto. Además del plan, propone con qué modelo implementar:\n  - Haiku para cambios pequeños y mecánicos.\n  - Sonnet para la mayoría.\n  - Opus solo para lo difícil: diseño, bugs complicados, refactors grandes, seguridad.\n- **Implementación:** usa el modelo propuesto, aunque la tarea se retome después de hacerte preguntas. Si fijas uno a mano en el tablero (campo `model`), manda el tuyo.\n- **Si el modelo propuesto no está permitido:** usa el de por defecto (Sonnet).\n- **Registro:** el modelo elegido queda anotado en la tarea (`agent_model`). El informe final dice qué modelo se usó y cuánto costó.\n- **Subagentes:** se le pide usar Haiku para buscar y explorar código.\n- **Configuración:** sin tocar nada usa lo de por defecto. Se puede cambiar con `models` en `config.json`.\n\n**Pauta en el CLAUDE.md de cada repo**\n- Cada vez que el agente arranca, comprueba la pauta en el `CLAUDE.md` de la rama principal de cada repo. Si falta o está desactualizada, la escribe y hace push. Si el repo no tiene `CLAUDE.md`, lo crea.\n- Va entre marcas `<!-- modelos: … -->`: si cambio la pauta en `agente.py` se actualiza sola, y lo que hay fuera de las marcas no se toca. Se desactiva con `\"model_guide\": false`.\n- Como no puede cambiar su propio modelo, en tus sesiones Claude te avisará en una línea si el modelo es excesivo o se queda corto (se cambia con `/model`).\n- Este PR ya la añade al `CLAUDE.md` de este repo, junto con los campos nuevos `agent_model` y `model`.\n\n**Tablero** (`index.html`)\n- La ficha y «Nueva tarea» tienen un desplegable «Modelo para el PC»: Automático, Haiku, Sonnet u Opus.\n- La tarjeta y la ficha muestran el modelo, y si lo eligió el PC o tú.\n\n**Qué he comprobado**\n- No hay tests ni build en el proyecto; el código compila sin errores (Python y JavaScript).\n- Con el Claude simulado:\n  - El análisis va con Sonnet y la implementación con el modelo propuesto (Haiku en la prueba).\n  - Un `model: opus` puesto a mano manda sobre la propuesta.\n  - Tras una pregunta, la sesión se retoma con el modelo guardado.\n  - La pauta se añade una sola vez y en el segundo arranque no hace nada.\n- Con js-yaml: guardar y quitar `model` en una tarea existente y crear una tarea nueva con `model` funcionan.\n\n**Qué deberías revisar**\n- Que te parezca bien que el agente haga push directo a la rama principal de todos tus repos con la pauta. Ocurrirá en cuanto llegue esta versión al PC, unos 10 minutos después de hacer merge.\n- En `grimorio-del-master` el agente trabaja desde la rama `multisistema-cthulhu`, que no tendrá la pauta hasta que la mezcles. La elección de modelo del agente funciona igual allí.\n- El texto de la pauta.\n- El desplegable en el móvil.\n\n(Coste aproximado: 1.33 USD)"
+    pr: "https://github.com/dhexen/tablero/pull/2"
     subtasks:
       - title: "Config de modelos en el agente (análisis, por defecto, permitidos)"
-        status: pendiente
+        status: hecho
       - title: "El análisis recomienda modelo y la implementación lo usa con --model"
-        status: pendiente
+        status: hecho
       - title: "Guardar agent_model en la tarea y respetar un model fijado a mano"
-        status: pendiente
+        status: hecho
       - title: "Pedir subagentes con Haiku para búsquedas y tareas mecánicas"
-        status: pendiente
+        status: hecho
       - title: "Selector de modelo en la ficha y en Nueva tarea; modelo usado en la tarjeta"
-        status: pendiente
+        status: hecho
       - title: "Modelo y coste en el informe; actualizar README y config de ejemplo"
-        status: pendiente
+        status: hecho
       - title: "Decidir: ¿Elegir modelo también en las sesiones que abres tú a mano, o solo en el agente del PC?"
         status: hecho
         notes: "El agente ya cubre todos los repos que tiene configurados. Si «todos los proyectos» incluye tus sesiones interactivas en otros PCs, hay que añadir una pauta en el CLAUDE.md o el settings de cada repo, y eso supone tocar todos los repos."
-        options: ["Solo en el agente del PC Linux","Agente y además una pauta de modelos en el CLAUDE.md de cada repo","Agente y además fijar un modelo por defecto en .claude/settings.json de cada repo"]
+        options: ["Solo en el agente del PC Linux", "Agente y además una pauta de modelos en el CLAUDE.md de cada repo", "Agente y además fijar un modelo por defecto en .claude/settings.json de cada repo"]
         answer: "Agente y además una pauta de modelos en el CLAUDE.md de cada repo"
