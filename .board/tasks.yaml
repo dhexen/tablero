@@ -109,5 +109,6 @@ tasks:
   - id: T-008
     title: "Diferentes modelos"
     description: "Me gustaría que en todos los proyectos se elija el modelo correcto para hacer cada tarea para no gastar tokens innecesarios."
-    status: pendiente
+    status: en_curso
     updated: 2026-12-06
+    agent: cola
