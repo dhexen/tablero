@@ -838,20 +838,6 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
 
 def scan(cfg, wanted):
     """Primera tarea con `agent: <wanted>`: (repo, dir, rama, id, bloque, título, campos del agente) o None."""
-    say(bool(cfg.get("claude_deny")), f"Claude con {len(cfg.get('claude_deny') or [])} órdenes bloqueadas (claude_deny)")
-    if cfg.get("claude_github"):
-        say(True, "AVISO: «claude_github» activado: Claude tiene tus credenciales de GitHub")
-    elif cfg["repos"]:
-        try:
-            d = ensure_clone(cfg, cfg["repos"][0])
-            p = run(["git", "push", "--dry-run", "-q", "origin", "HEAD:refs/heads/agente-prueba-sin-credenciales"],
-                    cwd=d, check=False, timeout=60, env=claude_env(cfg))
-            say(p.returncode != 0, "Claude no puede hacer push a GitHub (trabaja sin credenciales)" if p.returncode
-                else "Claude PUEDE hacer push a GitHub: revisa credential.helper o las claves SSH")
-        except Exception as e:
-            say(False, f"No he podido comprobar que Claude va sin credenciales: {e}")
-    topic_ok, topic_msg = ntfy_topic_check(cfg)
-    say(topic_ok, topic_msg)
     for repo in cfg["repos"]:
         try:
             d = ensure_clone(cfg, repo)
@@ -913,20 +899,6 @@ def ensure_model_guides(cfg):
     """Deja la pauta de modelos en el CLAUDE.md de la rama por defecto de cada repo (commit y push si cambia)."""
     if not cfg.get("model_guide"):
         return
-    say(bool(cfg.get("claude_deny")), f"Claude con {len(cfg.get('claude_deny') or [])} órdenes bloqueadas (claude_deny)")
-    if cfg.get("claude_github"):
-        say(True, "AVISO: «claude_github» activado: Claude tiene tus credenciales de GitHub")
-    elif cfg["repos"]:
-        try:
-            d = ensure_clone(cfg, cfg["repos"][0])
-            p = run(["git", "push", "--dry-run", "-q", "origin", "HEAD:refs/heads/agente-prueba-sin-credenciales"],
-                    cwd=d, check=False, timeout=60, env=claude_env(cfg))
-            say(p.returncode != 0, "Claude no puede hacer push a GitHub (trabaja sin credenciales)" if p.returncode
-                else "Claude PUEDE hacer push a GitHub: revisa credential.helper o las claves SSH")
-        except Exception as e:
-            say(False, f"No he podido comprobar que Claude va sin credenciales: {e}")
-    topic_ok, topic_msg = ntfy_topic_check(cfg)
-    say(topic_ok, topic_msg)
     for repo in cfg["repos"]:
         try:
             d = ensure_clone(cfg, repo)
@@ -1081,6 +1053,9 @@ def main():
         sys.exit(0 if check(cfg) else 1)
     os.makedirs(cfg["workdir"], exist_ok=True)
     log(f"Agente del tablero en marcha: {len(cfg['repos'])} repos, cada {cfg['interval_seconds']} s")
+    # Lo primero, buscar versión nueva: si la instalada tiene un fallo que la tumba más adelante, así se arregla sola.
+    if cfg.get("self_update") and "--una-vez" not in sys.argv:
+        self_update()
     topic_ok, topic_msg = ntfy_topic_check(cfg)
     if not topic_ok:
         log("Aviso de seguridad: " + topic_msg)
@@ -1109,5 +1084,39 @@ def main():
             time.sleep(int(cfg["interval_seconds"]))
 
 
+CRASH_MARK = os.path.join(os.path.dirname(CONFIG_PATH), ".ultimo-aviso-de-caida")
+
+
+def report_crash(exc):
+    """Si el agente se cae (p. ej. una versión nueva con un fallo), avisa al móvil; como mucho una vez por hora,
+    porque systemd lo vuelve a arrancar cada 30 segundos."""
+    try:
+        if time.time() - os.path.getmtime(CRASH_MARK) < 3600:
+            return
+    except OSError:
+        pass
+    try:
+        cfg = load_config()
+        version = git(HERE, "log", "-1", "--format=%h %s", check=False).stdout.strip()[:80]
+        notify(cfg, "El agente no arranca",
+               f"{type(exc).__name__}: {exc}\n\nVersión: {version}\nNo recogerá tareas hasta que se arregle "
+               "(se reintenta solo cada 30 s y se actualiza solo cuando haya una versión nueva).", kind="error")
+        open(CRASH_MARK, "w").close()
+    except BaseException:
+        pass
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except Exception as exc:
+        report_crash(exc)
+        try:   # quizá ya hay una versión arreglada: si la baja, sale con 0 y systemd arranca la nueva
+            self_update()
+        except SystemExit:
+            raise
+        except Exception:
+            pass
+        raise
