@@ -245,9 +245,13 @@ def commit_board(d, branch, tid, changes, message):
             f.write(out)
         git(d, "add", BOARD)
         git(d, "commit", "-q", "-m", message)
-        if git(d, "push", "-q", "origin", branch, check=False).returncode == 0:
+        p = git(d, "push", "-q", "origin", branch, check=False)
+        if p.returncode == 0:
             return
-        log(f"El push del tablero se rechazó (¿cambio a la vez?); reintento {attempt + 1}…")
+        err = (p.stderr or p.stdout or "").strip()
+        if not re.search(r"rejected|fetch first|non-fast-forward", err):
+            raise RuntimeError(f"No puedo hacer push a GitHub: {err[-400:]}")
+        log(f"El push del tablero se rechazó (cambio a la vez); reintento {attempt + 1}…")
         time.sleep(3)
     raise RuntimeError("No he podido subir el cambio del tablero tras varios intentos.")
 
@@ -448,6 +452,33 @@ def recover(cfg):
                      f"Agente: {tid} se cortó")
 
 
+UPDATE_MARK = os.path.join(os.path.dirname(CONFIG_PATH), ".reinicio-por-actualizacion")
+
+
+def startup_report(cfg):
+    """Comprueba el acceso a GitHub al arrancar y avisa por ntfy (salvo tras una autoactualización si todo va bien)."""
+    bad = []
+    for repo in cfg["repos"]:
+        try:
+            d = ensure_clone(cfg, repo)
+            p = git(d, "ls-remote", "-q", "--heads", "origin", check=False, timeout=60)
+            if p.returncode != 0:
+                bad.append(f"{repo.split('/')[1]}: {((p.stderr or '').strip().splitlines() or ['?'])[-1]}"[:160])
+        except Exception as e:
+            bad.append(f"{repo.split('/')[1]}: {e}"[:160])
+    after_update = os.path.exists(UPDATE_MARK)
+    if after_update:
+        os.remove(UPDATE_MARK)
+    if bad:
+        log("Sin acceso a: " + "; ".join(bad))
+        notify(cfg, "El agente no puede acceder a GitHub",
+               f"Sin acceso a {len(bad)} de {len(cfg['repos'])} repos:\n" + "\n".join(bad[:5])
+               + "\n\nRevisa GH_TOKEN en ~/.config/tablero-agente/secretos.", kind="error")
+    elif not after_update:
+        notify(cfg, "Agente del tablero en marcha", f"{len(cfg['repos'])} repos accesibles. Esperando tareas.",
+               kind="inicio")
+
+
 def self_update():
     """Si el repo tablero tiene versión nueva del agente, la baja y sale: systemd lo vuelve a arrancar."""
     try:
@@ -455,6 +486,7 @@ def self_update():
         git(HERE, "pull", "-q", "--ff-only", timeout=120)
         if git(HERE, "rev-parse", "HEAD").stdout.strip() != before:
             log("Hay versión nueva del agente; reinicio.")
+            open(UPDATE_MARK, "w").close()
             sys.exit(0)
     except (RuntimeError, subprocess.TimeoutExpired) as e:
         log(f"No he podido actualizar el agente: {e}")
@@ -472,6 +504,9 @@ def check(cfg):
         path = shutil.which(tool)
         say(bool(path) or name.endswith("(opcional)") or (name.startswith("VS") and not cfg["open_vscode"]),
             f"{name}: {path or 'no está en el PATH'}")
+    say(bool(os.environ.get("GH_TOKEN")) or not shutil.which("gh"),
+        "GH_TOKEN en secretos (git puede autenticarse sin el llavero)" if os.environ.get("GH_TOKEN") else
+        f"Falta GH_TOKEN en {SECRETS_PATH}: tras reiniciar sin iniciar sesión, git no podrá acceder a GitHub")
     if shutil.which(cfg["claude"]):
         try:
             p = run([cfg["claude"], "-p", "Responde solo: OK", "--output-format", "json"], check=False, timeout=180,
@@ -507,6 +542,9 @@ def check(cfg):
 
 def main():
     cfg = load_config()
+    # Secretos (GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN…) para git, gh y claude: sin ellos, tras reiniciar sin
+    # iniciar sesión el llavero de GNOME está cerrado y gh no puede dar credenciales a git.
+    os.environ.update(secrets_env())
     if "--probar-aviso" in sys.argv:
         if not cfg.get("ntfy_topic"):
             sys.exit("No hay «ntfy_topic» en la configuración.")
@@ -518,6 +556,8 @@ def main():
         sys.exit(0 if check(cfg) else 1)
     os.makedirs(cfg["workdir"], exist_ok=True)
     log(f"Agente del tablero en marcha: {len(cfg['repos'])} repos, cada {cfg['interval_seconds']} s")
+    if "--una-vez" not in sys.argv:
+        startup_report(cfg)
     recover(cfg)
     last_update = 0
     while True:
