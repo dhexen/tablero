@@ -149,6 +149,12 @@ a{color:var(--accent)}
 .task .missing{color:var(--muted);font-style:italic}
 .task .subsum{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}
 .more{align-self:flex-start}
+.files{display:flex;flex-direction:column;gap:6px;font-size:13px}
+.files .att{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.files .att img{max-width:120px;max-height:90px;border-radius:6px;border:1px solid var(--line);display:block}
+.files .att .from{color:var(--muted);font-size:12px}
+.filepick{display:flex;flex-direction:column;gap:5px;font-weight:500;font-size:14px}
+.filepick small{font-weight:400;color:var(--muted);font-size:12.5px}
 
 .problems{border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:var(--surface);font-size:13px}
 .problems h3{margin:0 0 6px;font-size:13px;font-weight:600}
@@ -368,6 +374,10 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <label for="new-why">Por qué
       <textarea id="new-why" rows="2" placeholder="El problema o la idea que lo motiva"></textarea>
     </label>
+    <label class="filepick" for="new-files">Archivos de muestra
+      <input id="new-files" type="file" multiple>
+      <small>Opcional: capturas, ejemplos o documentos que expliquen lo que quieres (máx. 5 MB cada uno). Se guardan en el repo.</small>
+    </label>
     <div class="pair">
       <label for="new-prio">Prioridad
         <select id="new-prio"><option value="">Sin indicar</option><option value="alta">Alta</option><option value="media">Media</option><option value="baja">Baja</option></select>
@@ -556,6 +566,72 @@ async function putBoardFile(repo, token, text, sha, message) {
   throw new Error(`GitHub respondió con el error ${res.status}.`);
 }
 
+/* ---------- adjuntos ----------
+   Se guardan en el propio repo, en .board/adjuntos/<id>/, y la tarea los lista en
+   `attachments` (name, path, from: «peticion» o «respuesta»). */
+const ATT_DIR = ".board/adjuntos";
+const ATT_MAX = 5 * 1024 * 1024;
+function readFileB64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] || "");
+    r.onerror = () => reject(new Error(`No he podido leer ${file.name}.`));
+    r.readAsDataURL(file);
+  });
+}
+/* Lee los archivos elegidos y les da un nombre único; se hace una sola vez, antes de reintentar guardados. */
+async function prepareFiles(fileList) {
+  const out = [];
+  for (const f of Array.from(fileList || [])) {
+    if (f.size > ATT_MAX) throw new Error(`«${f.name}» pesa más de 5 MB.`);
+    const safe = f.name.normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[.-]+/, "").slice(-80) || "archivo";
+    out.push({ name: f.name, stored: `${Date.now().toString(36)}${out.length}-${safe}`, b64: await readFileB64(f), type: f.type || "" });
+  }
+  return out;
+}
+async function uploadAttachments(repo, id, prepared, from) {
+  const done = [];
+  for (const f of prepared) {
+    const path = `${ATT_DIR}/${id}/${f.stored}`;
+    let res;
+    try {
+      res = await fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
+        method: "PUT", headers: { ...ghHeaders(config.token, false), "Content-Type": "application/json" },
+        body: JSON.stringify({ message: `Tablero: adjunto de ${id} «${f.name}»`, content: f.b64 }),
+      });
+    } catch (_) { throw new Error("No se pudo conectar con GitHub. Revisa tu conexión."); }
+    if (!res.ok && res.status !== 422) {   // 422: ya subido en un intento anterior
+      if (res.status === 401) throw new Error("El token no es válido o ha caducado. Crea uno nuevo en Configurar.");
+      if (res.status === 403 || res.status === 404) throw new Error("El token no tiene permiso de escritura en este repo («Contents: Read and write»).");
+      throw new Error(`GitHub respondió con el error ${res.status} al subir ${f.name}.`);
+    }
+    done.push({ name: f.name, path, from });
+  }
+  return done;
+}
+function attachmentLines(f, list) {
+  const q = (v) => JSON.stringify(String(v));
+  return list.length ? [`${f}attachments:`, ...list.flatMap((a) => [`${f}  - name: ${q(a.name)}`, `${f}    path: ${q(a.path)}`, `${f}    from: ${a.from}`])] : [];
+}
+function parseAttachments(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter((a) => a && typeof a === "object" && a.path).map((a) => ({
+    name: a.name != null ? String(a.name) : String(a.path).split("/").pop(), path: String(a.path), from: fold(a.from) === "respuesta" ? "respuesta" : "peticion" }));
+}
+function attachmentView(repo, a) {
+  const url = `https://github.com/${repo}/blob/HEAD/${a.path.split("/").map(encodeURIComponent).join("/")}`;
+  const box = h("div", { class: "att" });
+  const link = h("a", { href: url, target: "_blank", rel: "noopener" }, a.name);
+  box.append(link, h("span", { class: "from" }, a.from === "respuesta" ? "respuesta" : "muestra"));
+  if (/\.(png|jpe?g|gif|webp)$/i.test(a.path) && config && config.token) {
+    fetch(`https://api.github.com/repos/${repo}/contents/${a.path}`, { headers: ghHeaders(config.token, true), cache: "no-store" })
+      .then((r) => (r.ok ? r.blob() : Promise.reject()))
+      .then((b) => { link.replaceChildren(h("img", { src: URL.createObjectURL(b), alt: a.name })); link.append(a.name); link.style.display = "flex"; link.style.flexDirection = "column"; link.style.gap = "3px"; })
+      .catch(() => {});
+  }
+  return box;
+}
+
 /* Añade una tarea al final de la lista «tasks» como texto, sin reescribir el
    fichero: así se conservan los comentarios, el orden y el formato que hayan
    dejado otras sesiones. Los textos van entre comillas dobles con escapes
@@ -592,6 +668,7 @@ function appendTask(text, fields) {
   if (fields.area) block.push(`${f}area: ${q(fields.area)}`);
   if (fields.model) block.push(`${f}model: ${fields.model}`);
   block.push(`${f}updated: ${todayISO()}`);
+  block.push(...attachmentLines(f, fields.attachments || []));
   lines.splice(at, 0, ...block);
   const hi = lines.findIndex((l) => /^updated:/.test(l));
   if (hi >= 0 && hi < ti) lines[hi] = `updated: ${todayISO()}`;
@@ -812,13 +889,19 @@ async function doRetry(repo, id, hint) {
 
 /* Pedir cambios al PC sobre una tarea en revisión: misma rama, mismo pull request y, si
    está guardada, la misma conversación de Claude. */
-async function requestChanges(repo, id, request) {
+async function requestChanges(repo, id, request, prepared) {
+  let uploaded = null;
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
     const doc = jsyaml.load(text);
     const t = (doc.tasks || []).find((x) => x && String(x.id) === id);
     if (!t) throw new Error(`La tarea ${id} ya no está en ${repo}.`);
-    const out = setTaskFields(text, id, { status: "en_curso", agent: "cola", agent_request: request, updated: todayISO() });
+    const changes = { status: "en_curso", agent: "cola", agent_request: request, updated: todayISO() };
+    if (prepared && prepared.length) {
+      if (!uploaded) uploaded = await uploadAttachments(repo, id, prepared, "respuesta");
+      changes.attachments = [...parseAttachments(t.attachments), ...uploaded].map((a) => ({ name: a.name, path: a.path, from: a.from }));
+    }
+    const out = setTaskFields(text, id, changes);
     try {
       await putBoardFile(repo, config.token, out, sha, `Tablero: cambios pedidos en ${id} (en cola para el PC)`);
       return { text: out };
@@ -827,10 +910,10 @@ async function requestChanges(repo, id, request) {
     }
   }
 }
-async function doRequestChanges(repo, id, request) {
+async function doRequestChanges(repo, id, request, prepared) {
   toast(`Enviando los cambios para ${id}…`);
   try {
-    const r = await requestChanges(repo, id, request);
+    const r = await requestChanges(repo, id, request, prepared);
     const i = state.projects.findIndex((p) => p.repo === repo);
     if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
     renderAll();
@@ -840,12 +923,17 @@ async function doRequestChanges(repo, id, request) {
 function changesForm(t) {
   const box = h("textarea", { rows: "3", placeholder: "Qué quieres que cambie. Ej.: «Ahora tienes ../rpg-books: comprueba la lista contra los libros»" });
   const err = h("span", { class: "err", role: "alert" });
+  const files = h("input", { type: "file", multiple: "" });
   return h("section", null, h("h3", null, "Pedir cambios al PC"),
     h("div", { class: "fail" },
       h("div", { class: "opt col" },
         h("label", null, t.agentSession ? "Sigue la misma conversación, en la misma rama; el pull request se actualiza solo." : "Trabaja sobre la misma rama; el pull request se actualiza solo.", box),
+        h("label", { class: "filepick" }, "Archivos de respuesta (opcional, máx. 5 MB cada uno)", files),
         h("div", { class: "opt" },
-          h("button", { class: "btn primary", type: "button", onclick: () => { const v = box.value.trim(); if (!v) { err.textContent = "Escribe qué quieres que cambie."; box.focus(); return; } closeTask(); doRequestChanges(t.repo, t.id, v); } }, "Pedir cambios"),
+          h("button", { class: "btn primary", type: "button", onclick: async () => {
+            const v = box.value.trim(); if (!v) { err.textContent = "Escribe qué quieres que cambie."; box.focus(); return; }
+            let prepared; try { prepared = await prepareFiles(files.files); } catch (e) { err.textContent = e.message; return; }
+            closeTask(); doRequestChanges(t.repo, t.id, v, prepared); } }, "Pedir cambios"),
           err))));
 }
 
@@ -904,9 +992,10 @@ async function setTaskModel(repo, id, model) {
   }
 }
 
-async function createTask(repo, fields) {
+async function createTask(repo, fields, prepared) {
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
+    if (prepared && prepared.length) fields = { ...fields, attachments: await uploadAttachments(repo, nextTaskId(jsyaml.load(text).tasks || []), prepared, "peticion") };
     const { text: out, id } = appendTask(text, fields);
     try {
       await putBoardFile(repo, config.token, out, sha, `Tablero: nueva tarea ${id} «${fields.title}»`);
@@ -982,6 +1071,7 @@ function parseBoard(text, repo) {
       agentStop: t.agent_stop === true || ["true", "yes", "si", "sí"].includes(fold(t.agent_stop)),
       agentCost: costOf(t),
       agentTokens: Number(t.agent_tokens) || 0,
+      attachments: parseAttachments(t.attachments),
     };
   });
   const latest = tasks.reduce((m, t) => (t.updated && (!m || t.updated > m) ? t.updated : m), null);
@@ -1219,6 +1309,7 @@ function openTask(t) {
     section("Por qué", t.why ? h("p", null, t.why) : missing("No consta el motivo.")),
     subs.length ? section("Subtareas", [h("div", { class: "subsum" }, subtaskSummary(subs, done, openDecisions)), h("div", { class: "subs" }, subtaskList(subs))]) : null,
     t.notes ? section("Notas", h("p", null, t.notes)) : null,
+    t.attachments && t.attachments.length ? section("Adjuntos", h("div", { class: "files" }, t.attachments.map((a) => attachmentView(t.repo, a)))) : null,
     t.agentRequest ? section("Cambios que has pedido", h("p", null, t.agentRequest)) : null,
     t.agentNotes || t.pr ? section("Informe del PC", [t.agentNotes ? h("p", null, t.agentNotes) : null,
       t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null]) : null,
@@ -1657,6 +1748,7 @@ function openNewTask() {
   sel.value = pick;
   for (const id of ["new-title", "new-desc", "new-why", "new-area"]) $(id).value = "";
   $("new-prio").value = "";
+  $("new-files").value = "";
   $("new-model").replaceChildren(...modelOptions());
   setNewStatus("");
   $("new-save").disabled = false;
@@ -1684,7 +1776,8 @@ $("new-form").addEventListener("submit", async (e) => {
   const btn = $("new-save"); btn.disabled = true;
   setNewStatus("Guardando en GitHub…");
   try {
-    const { id, text } = await createTask(repo, fields);
+    const prepared = await prepareFiles($("new-files").files);
+    const { id, text } = await createTask(repo, fields, prepared);
     // Pinto el fichero que acabo de subir: la API puede tardar unos segundos en devolver la versión nueva.
     const i = state.projects.findIndex((p) => p.repo === repo);
     if (i >= 0) { try { state.projects[i] = parseBoard(text, repo); } catch (_) {} }

@@ -2,6 +2,8 @@
 
 Tablero kanban de las tareas de tus repos. Cada repo tiene su `.board/tasks.yaml` y la página (GitHub Pages) los lee y los edita con la API de GitHub. El agente de `agente/` trabaja solo en las tareas que pasas a «En curso».
 
+**Adjuntos:** al crear una tarea o pedir cambios se pueden subir archivos (máx. 5 MB). Van a `.board/adjuntos/<id>/` del repo, así que en un repo público serían públicos; el agente se los pasa a Claude.
+
 ## Seguridad
 
 **¿Quién puede ver y tocar el tablero?** La página es estática y pública, pero sola no enseña nada: sin token no lee ningún repo. El token de GitHub se pega en «Configurar», se guarda solo en ese navegador y solo se envía a api.github.com. No hay contraseña: tus dispositivos son la llave.
