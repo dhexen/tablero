@@ -83,5 +83,5 @@ hacer la tarea completa (buscar, escribir, probar, comprobar) sin pedir permiso.
 ## Charla de la tarea
 
 `agent_notes` acumula todos los informes del PC (y lo que pides con «Pedir cambios») separados por una línea `---`,
-hasta unos 12.000 caracteres (se recortan los más antiguos). Las entradas tuyas empiezan por `Tú · `. La ficha las
-enseña como un hilo: lo último destacado y lo anterior plegado.
+hasta unos 12.000 caracteres (se recortan los más antiguos; en el fichero van de antiguo a nuevo). Las entradas tuyas empiezan por `Tú · `. La ficha las
+enseña como un hilo de más nuevo a más antiguo: lo último arriba y destacado, lo anterior plegado debajo.

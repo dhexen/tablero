@@ -1179,10 +1179,11 @@ function chatThread(raw) {
       h("div", { class: "who" }, me ? "Tú" : "PC", head ? h("span", null, ` · ${head}`) : null),
       h("div", { class: "txt" }, nl < 0 && me ? "" : body));
   };
-  const older = entries.slice(0, -1).map((e) => bubble(e, false));
+  /* Más nuevo primero: el último mensaje arriba y destacado, los anteriores plegados debajo (también de nuevo a antiguo). */
+  const older = entries.slice(0, -1).reverse().map((e) => bubble(e, false));
   const latest = bubble(entries[entries.length - 1], true);
-  return h("div", { class: "chat" },
-    older.length ? h("details", null, h("summary", null, `Mensajes anteriores (${older.length})`), older) : null, latest);
+  return h("div", { class: "chat" }, latest,
+    older.length ? h("details", null, h("summary", null, `Mensajes anteriores (${older.length})`), older) : null);
 }
 function modelOptions() {
   return [h("option", { value: "" }, "Automático (lo elige el PC según la tarea)"), ...MODELS.map((m) => h("option", { value: m.key }, `${m.label} · ${m.hint}`))];
