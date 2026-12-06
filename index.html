@@ -145,6 +145,15 @@ a{color:var(--accent)}
 .task .meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;color:var(--muted)}
 .task .pill.status{border-color:var(--sc);color:var(--sc);font-weight:500}
 .task section h3{margin:0 0 4px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.chat{display:flex;flex-direction:column;gap:8px}
+.chat details>summary{cursor:pointer;color:var(--muted);font-size:13px;margin-bottom:8px}
+.chat details .msg{margin-bottom:8px}
+.msg{max-width:92%;border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.msg .who{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px}
+.msg .txt{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+.msg.me{align-self:flex-end;border-color:var(--s-en_curso,var(--line))}
+.msg.pc{align-self:flex-start}
+.msg.last{border-width:2px}
 .task section p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
 .task .missing{color:var(--muted);font-style:italic}
 .task .subsum{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}
@@ -1157,6 +1166,24 @@ const MODELS = [
   { key: "opus", label: "Opus", hint: "caro: diseño, bugs difíciles, refactors grandes" },
 ];
 const modelLabel = (k) => (MODELS.find((m) => m.key === k) || { label: k }).label;
+/* agent_notes acumula la charla: entradas separadas por una línea «---»; las tuyas empiezan por «Tú · ». */
+function chatThread(raw) {
+  const entries = String(raw).split(/\n\s*---\s*\n/).map((x) => x.trim()).filter(Boolean);
+  const bubble = (txt, last) => {
+    const me = /^Tú · /.test(txt);
+    const nl = txt.indexOf("\n");
+    const first = nl < 0 ? txt : txt.slice(0, nl);
+    const head = me ? first.replace(/^Tú · /, "") : (/^(\d{2}\/\d{2} \d{2}:\d{2}) · /.exec(first) || [])[1] || "";
+    const body = me ? txt.slice(nl + 1) : txt.replace(/^\d{2}\/\d{2} \d{2}:\d{2} · /, "");
+    return h("div", { class: `msg ${me ? "me" : "pc"}${last ? " last" : ""}` },
+      h("div", { class: "who" }, me ? "Tú" : "PC", head ? h("span", null, ` · ${head}`) : null),
+      h("div", { class: "txt" }, nl < 0 && me ? "" : body));
+  };
+  const older = entries.slice(0, -1).map((e) => bubble(e, false));
+  const latest = bubble(entries[entries.length - 1], true);
+  return h("div", { class: "chat" },
+    older.length ? h("details", null, h("summary", null, `Mensajes anteriores (${older.length})`), older) : null, latest);
+}
 function modelOptions() {
   return [h("option", { value: "" }, "Automático (lo elige el PC según la tarea)"), ...MODELS.map((m) => h("option", { value: m.key }, `${m.label} · ${m.hint}`))];
 }
@@ -1220,7 +1247,7 @@ function openTask(t) {
     subs.length ? section("Subtareas", [h("div", { class: "subsum" }, subtaskSummary(subs, done, openDecisions)), h("div", { class: "subs" }, subtaskList(subs))]) : null,
     t.notes ? section("Notas", h("p", null, t.notes)) : null,
     t.agentRequest ? section("Cambios que has pedido", h("p", null, t.agentRequest)) : null,
-    t.agentNotes || t.pr ? section("Informe del PC", [t.agentNotes ? h("p", null, t.agentNotes) : null,
+    t.agentNotes || t.pr ? section("Charla con el PC", [t.agentNotes ? chatThread(t.agentNotes) : null,
       t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null]) : null,
     !state.demo && t.id ? section("Modelo para el PC", h("select", { class: "model", "aria-label": "Modelo para el PC",
       onchange: (e) => doSetModel(t.repo, t.id, e.target.value) }, modelOptions().map((o) => { if (o.value === t.model) o.selected = true; return o; }))) : null,

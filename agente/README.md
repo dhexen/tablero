@@ -72,3 +72,16 @@ python3 -c "import secrets; print('tablero-' + secrets.token_urlsafe(18))"
 Si reservas el tema con una cuenta de ntfy, guarda el token de acceso como `NTFY_TOKEN=tk_…` en `secretos`. El agente lo manda como `Authorization: Bearer`. Al arrancar y en `--comprobar` avisa si el tema parece adivinable.
 
 **Si alguien entra en el PC** con tu usuario, tiene lo mismo que el agente: el token y los clones. Por eso importa que el token no tenga Administration y caduque. Si sospechas algo, revoca el token en GitHub › Settings › Developer settings y crea otro.
+
+## Qué puede hacer (y en qué se parece a VS Code)
+
+El agente lanza Claude Code con los mismos permisos que una sesión interactiva (`--dangerously-skip-permissions`):
+shell, web, subagentes, tests. No está limitado a tareas sencillas. Las diferencias con VS Code son que nadie le
+contesta a mitad (solo puede dejar preguntas «Decidir: …») y que corta a los `timeout_minutes`. Los prompts le piden
+hacer la tarea completa (buscar, escribir, probar, comprobar) sin pedir permiso.
+
+## Charla de la tarea
+
+`agent_notes` acumula todos los informes del PC (y lo que pides con «Pedir cambios») separados por una línea `---`,
+hasta unos 12.000 caracteres (se recortan los más antiguos). Las entradas tuyas empiezan por `Tú · `. La ficha las
+enseña como un hilo: lo último destacado y lo anterior plegado.
