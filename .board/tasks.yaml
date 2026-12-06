@@ -104,3 +104,8 @@ tasks:
     description: "Hay un problema que me preocupa y es la seguridad.\nEste tablero es publico y todo el mundo lo puede ver? Si es asi, se debería proteger con contraseña. Además si alguien accede al codigo puede ver que hay un envio ntfy y saber que suscripcion tiene? Si es así, debería estar oculto o encriptado y también me preocupa que el pc tenga permisos para todo como hemos dado, porque si alguien entra sin permiso podría borrar todos los proyectos, cierto?"
     status: pendiente
     updated: 2026-12-06
+  - id: T-008
+    title: "Diferentes modelos"
+    description: "Me gustaría que en todos los proyectos se elija el modelo correcto para hacer cada tarea para no gastar tokens innecesarios."
+    status: pendiente
+    updated: 2026-12-06
