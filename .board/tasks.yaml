@@ -222,3 +222,17 @@ tasks:
     status: en_curso
     updated: 2026-12-06
     agent: trabajando
+    agent_model: sonnet
+    subtasks:
+      - title: "Definir campo attachments y carpeta .board/adjuntos"
+        status: pendiente
+      - title: "Tablero: subir archivos en nueva tarea"
+        status: pendiente
+      - title: "Tablero: adjuntar en revisión y pedir cambios"
+        status: pendiente
+      - title: "Tablero: listar adjuntos en la ficha con vista previa"
+        status: pendiente
+      - title: "Agente: pasar adjuntos a Claude en los prompts"
+        status: pendiente
+      - title: "Documentar el campo en CLAUDE.md y READMEs"
+        status: pendiente
