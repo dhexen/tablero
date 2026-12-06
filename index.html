@@ -228,7 +228,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <h2>Conectar con GitHub</h2>
     <label for="cfg-token">Token de acceso
       <input id="cfg-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
-      <small>Token «fine-grained» sobre tus repos con permiso <b>Contents: Read and write</b> (con <b>Read-only</b> se ve el tablero pero no se pueden crear ni mover tareas). Se guarda solo en este navegador y solo se envía a api.github.com.</small>
+      <small>Token «fine-grained» sobre tus repos con permiso <b>Contents: Read and write</b> (con <b>Read-only</b> se ve el tablero pero no se pueden crear ni mover tareas) y <b>Pull requests: Read and write</b> (para fusionar el pull request al pasar una tarea a «Hecho»). Se guarda solo en este navegador y solo se envía a api.github.com.</small>
     </label>
     <label for="cfg-repos">Repos con tablero
       <textarea id="cfg-repos" spellcheck="false" placeholder="usuario/repo-uno&#10;usuario/repo-dos"></textarea>
@@ -574,7 +574,7 @@ function setTaskFields(text, id, changes) {
     throw new Error(`No he sabido cambiar ${id} sin estropear el tasks.yaml; no he guardado nada.`);
   return out;
 }
-async function moveTask(repo, id, to) {
+async function moveTask(repo, id, to, merged) {
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
     const doc = jsyaml.load(text);
@@ -588,6 +588,7 @@ async function moveTask(repo, id, to) {
     const forget = { agent_session: null, agent_branch: null, agent_request: null };
     if (to === "en_curso" && from !== "en_curso") { Object.assign(changes, { agent: "cola" }, forget); queued = true; }
     else if (to !== "en_curso" && (agent === "cola" || agent === "esperando")) Object.assign(changes, { agent: null }, forget);   // sacarla de la cola
+    if (merged) Object.assign(changes, { agent_session: null, agent_branch: null });
     if (from === to && !queued) return { text, queued, unchanged: true };
     const out = setTaskFields(text, id, changes);
     try {
@@ -597,6 +598,74 @@ async function moveTask(repo, id, to) {
       if (!e.conflict || attempt >= 3) throw e;
     }
   }
+}
+
+/* ---------- fusionar el pull request al pasar a «Hecho» ---------- */
+async function gh(method, path, body) {
+  let res;
+  try {
+    res = await fetch(`https://api.github.com/repos/${path}`, { method, cache: "no-store",
+      headers: { ...ghHeaders(config.token, false), ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined });
+  } catch (_) { throw new Error("No se pudo conectar con GitHub. Revisa tu conexión."); }
+  let data = null;
+  try { data = await res.json(); } catch (_) {}
+  return { status: res.status, ok: res.ok, data: data || {} };
+}
+/* Número del pull request de la tarea: del enlace /pull/N o, si es un enlace «compare», el abierto de esa rama. */
+async function prNumber(repo, t) {
+  const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(t.pr || "");
+  if (m) return { repo: m[1], number: Number(m[2]) };
+  const branch = t.agentBranch || (/\/compare\/[^.]+\.\.\.([^?#]+)/.exec(t.pr || "") || [])[1];
+  if (!branch) return null;
+  const r = await gh("GET", `${repo}/pulls?state=open&head=${encodeURIComponent(repo.split("/")[0] + ":" + branch)}`);
+  return r.ok && Array.isArray(r.data) && r.data[0] ? { repo, number: r.data[0].number } : null;
+}
+/* Devuelve { merged, already, none, url } o lanza un error con .reason para ofrecer opciones. */
+async function mergeTaskPR(repo, t) {
+  const ref = await prNumber(repo, t);
+  if (!ref) return { none: true };
+  const url = `https://github.com/${ref.repo}/pull/${ref.number}`;
+  const fail = (reason, msg) => { const e = new Error(msg); e.reason = reason; e.url = url; throw e; };
+  const pr = await gh("GET", `${ref.repo}/pulls/${ref.number}`);
+  if (pr.status === 401) fail("token", "El token no es válido o ha caducado.");
+  if (pr.status === 403 || pr.status === 404) fail("permiso", "El token no puede leer los pull requests de este repo. Dale «Pull requests: Read and write» y vuelve a pegarlo en Configurar.");
+  if (!pr.ok) fail("otro", `GitHub respondió con el error ${pr.status} al leer el pull request.`);
+  if (pr.data.merged) return { already: true, url };
+  if (pr.data.state === "closed") fail("cerrado", `El pull request #${ref.number} está cerrado sin fusionar.`);
+  if (pr.data.draft) fail("borrador", `El pull request #${ref.number} es un borrador.`);
+  if (pr.data.mergeable === false) fail("conflictos", `El pull request #${ref.number} tiene conflictos con ${pr.data.base && pr.data.base.ref || "la rama base"}.`);
+  let r;
+  for (const method of ["merge", "squash", "rebase"]) {   // el primero que permita el repo
+    r = await gh("PUT", `${ref.repo}/pulls/${ref.number}/merge`, { merge_method: method });
+    if (r.ok || r.status !== 405 || !/not allowed/i.test(r.data.message || "")) break;
+  }
+  if (r.status === 403 || r.status === 404) fail("permiso", "El token no tiene permiso para fusionar. Dale «Pull requests: Read and write» y «Contents: Read and write» y vuelve a pegarlo en Configurar.");
+  if (r.status === 409) fail("conflictos", `El pull request #${ref.number} ha cambiado o tiene conflictos.`);
+  if (!r.ok) fail("otro", `GitHub no lo fusiona: ${r.data.message || "error " + r.status}.`);
+  // La rama del agente ya no sirve: se borra (solo las suyas y del mismo repo).
+  const head = pr.data.head || {};
+  if (/^agente\//.test(head.ref || "") && head.repo && head.repo.full_name === ref.repo)
+    await gh("DELETE", `${ref.repo}/git/refs/heads/${head.ref.split("/").map(encodeURIComponent).join("/")}`).catch(() => {});
+  return { merged: true, url };
+}
+/* Si no se puede fusionar, opciones en vez de un error sin salida. */
+function mergeOptions(repo, id, e) {
+  const section = (label, body) => h("section", null, h("h3", null, label), body);
+  const opt = (label, help, onclick, primary) => h("div", { class: "opt" },
+    h("button", { class: `btn${primary ? " primary" : ""}`, type: "button", onclick }, label), h("small", null, help));
+  $("task-body").replaceChildren(h("div", { class: "task" },
+    h("div", { class: "head" }, h("span", null, `${id} · pasar a Hecho`), h("span", { class: "spacer" }),
+      h("button", { class: "btn ghost close", type: "button", "aria-label": "Cerrar", onclick: closeTask }, "✕")),
+    h("h2", null, "No he podido fusionar el pull request"),
+    h("p", null, e.message),
+    section("¿Qué hago?", h("div", { class: "fail" },
+      e.url ? opt("Abrir el pull request", e.reason === "conflictos" ? "Resuelve los conflictos en GitHub y vuelve a pasarla a Hecho." : "Míralo o fusiónalo a mano en GitHub.", () => window.open(e.url, "_blank", "noopener"), true) : null,
+      e.reason === "conflictos" ? opt("Que el PC resuelva los conflictos", "Vuelve a la cola con esa petición, en la misma rama.", () => { closeTask(); doRequestChanges(repo, id, "El pull request tiene conflictos con la rama base: actualiza la rama con la base, resuelve los conflictos y comprueba que todo sigue funcionando."); }) : null,
+      opt("Pasar a Hecho sin fusionar", "Mueve la tarjeta y deja el pull request como está.", () => { closeTask(); doMove(repo, id, "hecho", { skipMerge: true }); }),
+      opt("Dejarla como está", "No cambia nada.", closeTask)))));
+  const dlg = $("task-dlg");
+  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
 }
 
 /* Reintentar una tarea que falló: vuelve a la cola conservando la sesión y la
@@ -1212,15 +1281,28 @@ window.addEventListener("hashchange", () => { hashHandled = false; openFromHash(
 
 /* ---------- mover tareas ---------- */
 let drag = null;
-async function doMove(repo, id, to) {
+async function doMove(repo, id, to, opts = {}) {
   const label = STATUSES.find((s) => s.key === to).label;
+  let merge = null;
+  const t = (state.projects.find((p) => p.repo === repo) || { tasks: [] }).tasks.find((x) => x.id === id);
+  if (to === "hecho" && !opts.skipMerge && t && t.status !== "hecho" && (t.pr || t.agentBranch)) {
+    if (t.agent === "cola" || t.agent === "trabajando") {
+      mergeOptions(repo, id, { message: `El PC ${t.agent === "cola" ? "tiene la tarea en cola" : "está trabajando en ella"}: si fusiono ahora el pull request, se quedaría a medias.`, url: /\/pull\/\d+/.test(t.pr) ? t.pr : "", reason: "ocupado" });
+      return;
+    }
+    toast(`Fusionando el pull request de ${id}…`);
+    try { merge = await mergeTaskPR(repo, t); }
+    catch (e) { if (e.reason) { mergeOptions(repo, id, e); return; } toast(e.message); return; }
+  }
   toast(`Moviendo ${id} a ${label}…`);
   try {
-    const r = await moveTask(repo, id, to);
+    const r = await moveTask(repo, id, to, merge && (merge.merged || merge.already));
     const i = state.projects.findIndex((p) => p.repo === repo);
     if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
     renderAll();
-    toast(r.unchanged ? `${id} ya estaba en ${label}.`
+    toast(merge && merge.merged ? `${id} en Hecho y su pull request fusionado.`
+      : merge && merge.already ? `${id} en Hecho (su pull request ya estaba fusionado).`
+      : r.unchanged ? `${id} ya estaba en ${label}.`
       : r.queued ? `${id} en cola: el PC la recogerá en un minuto o dos.`
       : r.wasRunning ? `${id} movida a ${label}. Ojo: el PC ya estaba trabajando en ella y la pasará a revisión al acabar.`
       : `${id} movida a ${label}.`);
