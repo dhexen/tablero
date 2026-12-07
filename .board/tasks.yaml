@@ -351,5 +351,6 @@ tasks:
     title: "Adjuntar capturas al responder preguntas del agente"
     description: "Cuando el agente hace una pregunta (subtareas «Decidir: …»), que desde la ficha del tablero se puedan adjuntar capturas de pantalla o archivos junto a la respuesta, y que el agente se los pase a Claude al retomar."
     why: "Al responder preguntas sobre cosas físicas (p. ej. la BIOS del mini PC en T-003 de test) una foto de la pantalla explica más que el texto; ahora solo se puede adjuntar al crear la tarea o al pedir cambios."
-    status: pendiente
+    status: en_curso
     updated: 2026-12-07
+    agent: cola
