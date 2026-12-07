@@ -351,16 +351,22 @@ tasks:
     title: "Adjuntar capturas al responder preguntas del agente"
     description: "Cuando el agente hace una pregunta (subtareas «Decidir: …»), que desde la ficha del tablero se puedan adjuntar capturas de pantalla o archivos junto a la respuesta, y que el agente se los pase a Claude al retomar."
     why: "Al responder preguntas sobre cosas físicas (p. ej. la BIOS del mini PC en T-003 de test) una foto de la pantalla explica más que el texto; ahora solo se puede adjuntar al crear la tarea o al pedir cambios."
-    status: en_curso
+    status: revision
     updated: 2026-12-07
-    agent: trabajando
+    agent: hecho
     agent_model: sonnet
+    pr: "https://github.com/dhexen/tablero/pull/18"
+    agent_notes: "07/12 17:32 · Terminado. Terminado. Ahora, al responder las preguntas del agente, cada pregunta tiene su selector de capturas o archivos, y el agente se los pasa a Claude al retomar.\n\n**Hecho**\n- `index.html`: cada pregunta «Decidir» del formulario (`answerForm`) tiene un campo «Capturas o archivos». Admite varios archivos (máx. 5 MB cada uno). También se puede pegar una imagen con Ctrl+V dentro de la pregunta.\n- Al enviar, los archivos se leen antes de cerrar el diálogo, así que un archivo de más de 5 MB se avisa en el propio formulario.\n- `answerTask` sube los archivos a `.board/adjuntos/<id>/` con `from: respuesta` y los añade a `attachments` de la tarea, junto con las respuestas y `agent: cola`. La subida se hace una sola vez aunque haya reintentos por conflicto de versión.\n- Los nombres llevan el prefijo «Pregunta N · …». En el tablero se ve a qué pregunta pertenece cada archivo, y el nombre guardado no choca entre preguntas.\n- `agente/agente.py`: no hizo falta lógica nueva. `stage_attachments` ya copia a `.agente-adjuntos/<id>/` todo lo que haya en el bloque de la tarea, y el prompt de retomada ya lo incluye. Solo he ajustado el texto que se le da a Claude: los `respuesta` pueden venir de responder preguntas, y los «Pregunta N · …» ilustran la respuesta a esa pregunta.\n- `README.md`: actualizada la línea de adjuntos.\n\n**Comprobado**\n- `node --check` sobre el script de `index.html` y `ast.parse` sobre `agente.py`: sin errores.\n- Con Chrome headless, una tarea de prueba con dos preguntas muestra el formulario bien maquetado, con el selector en cada una.\n- No he probado la subida real a GitHub, porque no hay token en esta máquina. Reutiliza `uploadAttachments` y el mismo patrón que `requestChanges`, que ya funcionan.\n- Tampoco he probado el pegado con Ctrl+V en un navegador real.\n\n**Decisiones**\n- Los adjuntos van en el campo `attachments` de la tarea, no en cada subtarea. Así el agente no cambia y el tablero ya los muestra en «Adjuntos». La relación con la pregunta va en el nombre.\n- El selector acepta `image/*`, `.pdf`, `.txt` y `.log`. Si quieres cualquier tipo de archivo, basta quitar el `accept`.\n\n**Qué revisar**\n- Probar una vez en el tablero real, respondiendo una pregunta con una captura pegada y otra elegida del disco. Comprueba que aparecen en «Adjuntos» y que el PC las menciona al retomar.\n- Como siempre, en un repo público los adjuntos serían públicos.\n\n(Modelo: sonnet; coste aproximado: 0.41 USD; tokens: 640 k (11 k de salida, 568 k leídos de caché))\nUso restante: 5 h 74 % (se renueva a las 18:10) · semana 82 % (se renueva el sábado a las 15:00)\n::pasos::\n17:30 Es una tarea acotada, sin decisiones abiertas. Esto es lo que he visto en el código: - **Tablero (`index.html`)**: ya hay subida de adjuntos (`prepareFiles`, `uploadAttachments`) y el campo `attachments` con `from: respuesta`. `requestChanges` ya los usa. `answerForm` y `answerTask` no admiten archivos. - **Agente (`agente/agente.py`)**: `stage_attachments` ya copia cualquier `.board/adjuntos/...` del bloque de la tarea. Lo hace también al retomar tras las respuestas, porque `attach` se añade al prompt `ANSWERED`. Solo hay que cambiar el texto del prompt, que dice «que adjunto al revisar». Plan: 1. En cada pregunta de `answerForm`, añadir un selector de archivos (varios, máx. 5 MB) con un te\n17:31 sed no coincidió (el `$` del patrón); lo hago con Python.\n17:31 Terminado. Ahora, al responder las preguntas del agente, cada pregunta tiene su selector de capturas o archivos, y el agente se los pasa a Claude al retomar. **Hecho** - `index.html`: cada pregunta «Decidir» del formulario (`answerForm`) tiene un campo «Capturas o archivos». Admite varios archivos (máx. 5 MB cada uno). También se puede pegar una imagen con Ctrl+V dentro de la pregunta. - Al enviar, los archivos se leen antes de cerrar el diálogo, así que un archivo de más de 5 MB se avisa en el propio formulario. - `answerTask` sube los archivos a `.board/adjuntos/<id>/` con `from: respuesta` y los añade a `attachments` de la tarea, junto con las respuestas y `agent: cola`. La subida se hace"
+    agent_session: b7f0cbb2-6cda-40d5-be3c-7b4d592ac8b3
+    agent_branch: agente/t-018-adjuntar-capturas-al-responder-preguntas
+    agent_cost: 0.4087
+    agent_tokens: 640292
     subtasks:
       - title: "Selector de archivos en cada pregunta del formulario"
-        status: en_curso
+        status: hecho
       - title: "Subir adjuntos al responder y guardarlos en la tarea"
-        status: pendiente
+        status: hecho
       - title: "Agente: avisar a Claude de los adjuntos de las respuestas"
-        status: pendiente
+        status: hecho
       - title: "Probar en navegador y actualizar documentación"
-        status: pendiente
+        status: hecho
