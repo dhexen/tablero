@@ -1759,7 +1759,12 @@ function fillLive(box, t) {
       items.push(ol);
       requestAnimationFrame(() => { if (atEnd) ol.scrollTop = ol.scrollHeight; else if (prev) ol.scrollTop = prev.scrollTop; });
     }
+    // El latido lo calcula el tablero si el PC no lo envía (agente anterior a esta mejora, que sigue con su versión
+    // vieja hasta acabar las tareas en marcha): así una tarea ya lanzada también enseña su última acción y el silencio.
+    const lastAct = (l.actividad || []).slice(-1)[0];
     if (l.latido) items.push(h("p", { class: "beat" }, l.latido));
+    else if (idle != null && idle >= 1 && lastAct) items.push(h("p", { class: "beat" }, `Sigue en: ${lastAct.replace(/^\d\d:\d\d /, "")} (sin novedades desde hace ${idle} min)`));
+    if (!l.latido && idle != null && idle >= 3) items.push(h("p", { class: "beat" }, "Si esta tarea se lanzó antes de la mejora del feedback, el PC aún usa la versión antigua del agente: solo ve las acciones de Claude, no los errores ni las salidas de las órdenes largas. Se actualiza al acabar las tareas en marcha."));
     if (state.live && state.live.updated) items.push(h("p", { class: "beat" }, `Datos del PC de hace ${minsSince(state.live.updated)} min · el tablero se actualiza cada 30 s.`));
   } else items.push(h("p", { class: "missing" }, state.live ? "El PC todavía no ha dado datos de esta tarea (se actualiza cada 30 s)." : "Sin datos en directo del PC."));
   if (silent) items.push(h("p", { class: "warn" }, `El PC no da señales desde hace ${silent} min: puede que esté apagado o sin red.`));
