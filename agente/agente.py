@@ -874,6 +874,7 @@ def run_until_result(args, cwd, timeout, env, grace=60, on_event=None, should_st
 
 # ---------- estado en directo para el tablero ----------
 CURRENT = threading.local()   # tarea del hilo actual: (repo, rama por defecto, id)
+LIVE_LOG_MAX = 60
 LIVE = {"lock": threading.Lock(), "tasks": {}, "limits": None, "pushed": 0.0, "dirty": False}
 
 
@@ -929,16 +930,39 @@ def describe_event(e):
     return out
 
 
+def describe_results(e):
+    """Resultados de herramientas (evento «user» con tool_result): marca los errores con ⚠ y enseña el final de la
+    salida, para ver fallos de órdenes, descargas o tiempos de espera que de otro modo no se ven."""
+    if e.get("type") != "user":
+        return []
+    content = (e.get("message") or {}).get("content")
+    if not isinstance(content, list):
+        return []
+    out = []
+    for c in content:
+        if not isinstance(c, dict) or c.get("type") != "tool_result":
+            continue
+        body = c.get("content")
+        if isinstance(body, list):
+            body = " ".join(str(b.get("text", "")) for b in body if isinstance(b, dict))
+        text = " ".join(str(body or "").split())
+        if c.get("is_error"):
+            out.append("⚠ Error: " + (text[-200:] or "sin mensaje"))
+        elif re.search(r"\b(error|traceback|failed|fatal|timed? ?out|command not found|permission denied)\b", text[-400:], re.I):
+            out.append("⚠ Salida con posible fallo: " + text[-160:])
+    return out
+
+
 def live_event(e):
     task = getattr(CURRENT, "task", None)
-    lines = describe_event(e)
+    lines = describe_event(e) + describe_results(e)
     if not task or not lines:
         return
     stamp = time.strftime("%H:%M")
     with LIVE["lock"]:
         t = LIVE["tasks"].get((task[0], task[2]))
         if t:
-            t["actividad"] = (t["actividad"] + [f"{stamp} {x}" for x in lines])[-12:]
+            t["actividad"] = (t["actividad"] + [f"{stamp} {x}" for x in lines])[-LIVE_LOG_MAX:]
             t["actividad_hora"] = now_iso()
             LIVE["dirty"] = True
 
@@ -952,8 +976,17 @@ def publish_live(cfg, force=False):
     with LIVE["lock"]:
         if not force and (not LIVE["dirty"] or time.time() - LIVE["pushed"] < 30):
             return
-        files = {"estado.json": {"updated": now_iso(), "tareas": [dict(t, actividad=list(t["actividad"]))
-                                                                   for t in LIVE["tasks"].values()]}}
+        tareas = []
+        for t in LIVE["tasks"].values():
+            d = dict(t, actividad=list(t["actividad"]))
+            try:   # latido: si Claude lleva un rato sin eventos (orden larga, descarga…), se dice qué estaba haciendo
+                quiet = (datetime.datetime.now().astimezone() - datetime.datetime.fromisoformat(t["actividad_hora"])).total_seconds()
+                if quiet >= 60 and t["actividad"]:
+                    d["latido"] = f"Sigue en: {t['actividad'][-1][6:]} (sin novedades desde hace {int(quiet // 60)} min)"
+            except ValueError:
+                pass
+            tareas.append(d)
+        files = {"estado.json": {"updated": now_iso(), "tareas": tareas}}
         if LIVE["limits"]:
             files["uso.json"] = {"updated": LIVE["limits_at"], **LIVE["limits"]}
         LIVE["dirty"], LIVE["pushed"] = False, time.time()
@@ -979,12 +1012,12 @@ def publish_live(cfg, force=False):
 
 
 def live_publisher(cfg):
-    """Hilo que sube el estado cada 30 s si cambió, y cada 2 min mientras haya tareas (para ver que el PC sigue vivo)."""
+    """Hilo que sube el estado cada 30 s si cambió, y cada minuto mientras haya tareas (para ver que el PC sigue vivo)."""
     while True:
         time.sleep(10)
         with LIVE["lock"]:
             busy = bool(LIVE["tasks"])
-            if busy and time.time() - LIVE["pushed"] > 120:
+            if busy and time.time() - LIVE["pushed"] > 60:
                 LIVE["dirty"] = True
         publish_live(cfg)
 
