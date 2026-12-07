@@ -328,16 +328,22 @@ tasks:
     title: "Mejoras en el feedback de las tareas"
     description: "Podría ser que cada minuto o algo asi se pueden refrescar las tareas en curso y poner en una caja de texto lo que va haciendo la IA? Me gustaría tener un update cada minuto de la tarea para ver que esta haciendo la ia para descartar cuelgues o problemas"
     why: "Hay tareas que duran minutos y no sabes si ha dado algun error o esta descargando algo"
-    status: en_curso
+    status: revision
     updated: 2026-12-07
-    agent: trabajando
+    agent: hecho
     agent_model: sonnet
+    pr: "https://github.com/dhexen/tablero/pull/16"
+    agent_notes: "07/12 10:51 · Terminado. Terminado. El agente ahora registra los errores de las herramientas y avisa cada minuto de lo que sigue haciendo. La ficha lo muestra en una caja de log desplazable. Probé el registro de errores con eventos simulados y comprobé que el JS y el Python compilan. No probé el latido, ni la caja en un navegador, ni el proceso real del agente.\n\n**Hecho**\n- **Errores visibles.** En `agente/agente.py`, `describe_results` lee los resultados de las herramientas, que antes se ignoraban.\n  - Los errores salen como `⚠ Error: …` con el final del mensaje.\n  - Una salida que menciona error, traceback, timeout o «command not found» sale como `⚠ Salida con posible fallo: …`.\n  - Así se ven los fallos de descargas y comandos.\n- **Historial más largo.** Pasa de 12 a 60 líneas (`LIVE_LOG_MAX`).\n- **Latido.** Si Claude lleva 60 s o más sin eventos, por ejemplo en una descarga larga, `estado.json` añade `latido`: «Sigue en: <última acción> (sin novedades desde hace N min)». El publicador sube el estado cada 60 s en vez de cada 120 s mientras hay tareas.\n- **Caja de log en la ficha** (`index.html`):\n  - Es un cuadro tipo consola, desplazable, con la hora de cada línea y las más antiguas arriba.\n  - Los `⚠` salen en rojo.\n  - Se queda abajo con lo último, salvo que hayas subido para leer.\n  - Debajo muestra el latido y «Datos del PC de hace X min».\n- La caja se rellena con el refresco de 30 s que ya existía.\n\n**Comprobado**\n- Con eventos simulados, un `is_error` y una salida con «Connection timed out» producen líneas `⚠`. Una salida normal («ok done») no genera nada.\n- `node --check` sobre el script extraído de `index.html` y `py_compile` sobre `agente.py` pasan.\n\n**Decisiones**\n- Un detector sencillo de palabras clave marca los fallos aunque la herramienta no devuelva `is_error`. Puede dar falsos positivos, por ejemplo con un test que imprima «error» a propósito. Prefiero eso a perder fallos reales.\n- No guardo la salida completa de los comandos. Solo muestro el final, para no engordar `estado.json` ni exponer contenido largo.\n\n**Qué revisar**\n- Que el agente se actualice solo (`git pull`, unos 10 min tras fusionar) y que en la ficha de una tarea en marcha aparezca la caja con `⚠` y el latido.\n- El aspecto de la caja en tema claro y oscuro.\n\n(Modelo: sonnet; coste aproximado: 0.29 USD; tokens: 419 k (7 k de salida, 366 k leídos de caché))\nUso restante: 5 h 78 % (se renueva a las 13:10) · semana 88 % (se renueva el sábado a las 15:00)\n::pasos::\n10:50 **Estado actual.** Ya existe la mitad de lo que pides. El agente publica `estado.json` cada 30 s, o cada 2 min si no hay cambios. El tablero lo refresca cada ciertos segundos mientras hay tareas en curso. La ficha tiene el bloque «Qué está haciendo el PC» con las últimas 12 acciones y un aviso a los 10 min sin actividad. **Lo que falta para descartar cuelgues y errores:** - `describe_event` solo lee los mensajes de Claude (`assistant`). Los resultados de las herramientas no aparecen, así que no se ven errores de comandos, descargas ni tiempos de espera. - El historial es corto, solo 12 líneas. Pasa deprisa y no se puede repasar. - La lista no es una caja de texto desplazable. No se ve cuándo\n10:51 Terminado. El agente ahora registra los errores de las herramientas y avisa cada minuto de lo que sigue haciendo. La ficha lo muestra en una caja de log desplazable. Probé el registro de errores con eventos simulados y comprobé que el JS y el Python compilan. No probé el latido, ni la caja en un navegador, ni el proceso real del agente. **Hecho** - **Errores visibles.** En `agente/agente.py`, `describe_results` lee los resultados de las herramientas, que antes se ignoraban. - Los errores salen como `⚠ Error: …` con el final del mensaje. - Una salida que menciona error, traceback, timeout o «command not found» sale como `⚠ Salida con posible fallo: …`. - Así se ven los fallos de descargas y c"
+    agent_session: ec9c000f-a522-4faa-9fa9-eb85fdcc847e
+    agent_branch: agente/t-017-mejoras-en-el-feedback-de-las-tareas
+    agent_cost: 0.295
+    agent_tokens: 419444
     subtasks:
       - title: "Agente: registrar resultados y errores de herramientas"
-        status: pendiente
+        status: hecho
       - title: "Agente: historial más largo y latido cada minuto"
-        status: pendiente
+        status: hecho
       - title: "Tablero: caja de log desplazable con errores y hora de actualización"
-        status: pendiente
+        status: hecho
       - title: "Probar agente y tablero"
-        status: pendiente
+        status: hecho
