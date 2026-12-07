@@ -70,6 +70,9 @@ DEFAULTS = {
     "usage_refresh_minutes": 60,
     # Tareas a la vez, siempre de repos distintos (del mismo repo, de una en una para que no se pisen).
     "max_parallel": 2,
+    # Si Claude para sin haber acabado (sin informe, con error o con subtareas pendientes) y sin preguntas, el agente
+    # retoma su sesión y le pide que siga, que busque cómo resolver el error o que pregunte; como mucho estas veces.
+    "max_continues": 3,
     # Cada 10 min busca repos de los mismos dueños con .board/tasks.yaml que no estén en «repos» (p. ej. los creados
     # con «Añadir proyecto» en el tablero) y los añade; se guardan en repos-descubiertos.json. «ignore_repos» los excluye.
     "discover_repos": True,
@@ -598,6 +601,41 @@ IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el
   «Notas del agente» del CLAUDE.md: no la edites tú.
 - «obsoletas»: notas de esa sección (copiadas tal cual) que hayas comprobado que ya no son ciertas."""
 
+CONTINUE = """La ejecución anterior acabó sin terminar la tarea: {why}
+
+Sigue donde lo dejaste (mira git log, el estado de la rama y lo que tengas en marcha). Una tarea solo se da por
+acabada si está terminada, si necesitas que decida yo o si hay un error que no puedes resolver. Si algo falla, busca
+la causa y prueba soluciones antes de rendirte; si de verdad no puedes seguir sin una decisión o una acción mía
+(p. ej. algo físico), termina con el JSON de «preguntas» explicando qué necesitas. Si alguna subtarea no tiene
+sentido hacerla, márcala «hecho» y explica en el informe por qué. Al acabar, informe y JSON final como antes.
+
+"""
+
+
+def unfinished(r, data, d):
+    """Por qué no se puede dar por acabada esta ejecución de Claude, o None si sí (terminada, con preguntas, parada
+    por el usuario o sin uso de la suscripción, que no se arregla insistiendo)."""
+    if r.get("stopped") or clean_questions(data.get("preguntas")):
+        return None
+    text = str(r.get("text") or "")
+    if re.search(r"usage limit|rate.?limit|hit your limit|límite de uso|credit balance", text, re.I):
+        return None
+    if not r.get("ok"):
+        return "terminó con un error: " + " ".join(text.split())[-600:]
+    subs = clean_subtasks(data.get("subtareas"))
+    if not subs:
+        try:
+            with open(os.path.join(d, PROGRESS_FILE), encoding="utf-8") as f:
+                raw = json.load(f)
+            subs = clean_subtasks(raw.get("subtareas") if isinstance(raw, dict) else raw)
+        except (OSError, ValueError):
+            subs = []
+    left = [x["title"] for x in subs if x["status"] != "hecho" and not x["title"].lower().startswith("decidir")]
+    if left:
+        return "quedan subtareas sin hacer: " + "; ".join(left)
+    return None
+
+
 ANSWERED = """Seguimos con la tarea {tid}: o he respondido a tus preguntas en el tablero, o la sesión se cortó y te
 pido que continúes donde lo dejaste (mira qué hay ya hecho en la rama con git log). Así está ahora la tarea; las
 subtareas «Decidir» con `answer` son mis respuestas:
@@ -856,7 +894,11 @@ def run_until_result(args, cwd, timeout, env, grace=60, on_event=None, should_st
     algo que dejó en segundo plano, como una orden colgada), lo cierra al minuto en vez de esperar al tiempo máximo."""
     proc = subprocess.Popen(args, cwd=cwd, env=env, text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, start_new_session=True)
-    out, err, done = [], [], threading.Event()
+    out, err = [], []
+    # Hora del último «result» sin trabajo después. Claude puede cerrar varios turnos en una ejecución (p. ej. al
+    # retomar contesta primero a un aviso que quedó en cola y luego sigue con la petición): si tras un resultado
+    # vuelve a trabajar, no ha acabado.
+    result = {"at": None}
 
     def read_out():
         for line in proc.stdout:
@@ -870,8 +912,11 @@ def run_until_result(args, cwd, timeout, env, grace=60, on_event=None, should_st
             if not isinstance(e, dict):
                 continue
             if e.get("type") == "result":
-                done.set()
-            elif on_event:
+                result["at"] = time.time()
+                continue
+            if e.get("type") in ("assistant", "user"):
+                result["at"] = None
+            if on_event:
                 try:
                     on_event(e)
                 except Exception:
@@ -883,13 +928,11 @@ def run_until_result(args, cwd, timeout, env, grace=60, on_event=None, should_st
     deadline, timed_out, lingered, stopped = time.time() + timeout, False, False, False
     next_stop_check = time.time() + stop_every
     while proc.poll() is None:
-        if done.is_set():
-            try:
-                proc.wait(grace)
-            except subprocess.TimeoutExpired:
-                log("Claude ya terminó pero el proceso no se cierra (algo quedó colgado en segundo plano); lo cierro.")
-                kill_group(proc)
-                lingered = True
+        at = result["at"]
+        if at and time.time() - at > grace:
+            log("Claude ya terminó pero el proceso no se cierra (algo quedó colgado en segundo plano); lo cierro.")
+            kill_group(proc)
+            lingered = True
             break
         if time.time() > deadline:
             kill_group(proc)
@@ -1224,8 +1267,14 @@ def run_claude(cfg, d, prompt, session=None, model=None):
     limits = rate_limits(events)
     if limits:
         publish_usage(cfg, limits)
+    text = str(data.get("result") or "").strip()
+    if text.rstrip(".").lower() in ("", "no response requested"):   # sin informe: no se da por acabada
+        return {"ok": False, "text": "Claude terminó sin dejar informe: puede que se cortara a mitad. Reintenta donde "
+                "se quedó para que siga.", "session": data.get("session_id") or session,
+                "cost": float(data.get("total_cost_usd") or 0), "tokens": tokens, "out": out, "cache": cache,
+                "limits": limits}
     return {"ok": not data.get("is_error") and (p.returncode == 0 or p.lingered),
-            "text": str(data.get("result") or "").strip() or "Claude terminó sin dejar mensaje.",
+            "text": text,
             "session": data.get("session_id") or session,
             "cost": float(data.get("total_cost_usd") or 0), "tokens": tokens, "out": out, "cache": cache,
             "limits": limits}
@@ -1691,7 +1740,31 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         add_usage(use, r)
         session = r["session"] or session
         log(f"{repo} {tid}: Claude terminó ({'bien' if r['ok'] else 'con error'})")
+        try:   # lo último que marcó en .agente-progreso.json, aunque no llegara a la comprobación de cada minuto
+            sync_progress(d, default, tid)
+        except Exception as e:
+            log(f"{repo} {tid}: no he podido subir el avance de las subtareas: {e}")
         data, report = extract_json(r["text"])
+        tries = int(cfg.get("max_continues") or 0)
+        for attempt in range(tries):
+            why = unfinished(r, data, d)
+            if not why or not session:
+                break
+            log(f"{repo} {tid}: no ha acabado ({why[:150]}); le pido que siga ({attempt + 1}/{tries})")
+            live_set(repo, tid, fase=f"sigue sola ({attempt + 1}/{tries})")
+            r = run_claude(cfg, d, CONTINUE.format(why=why) + IMPLEMENT + attach, session=session, model=model)
+            add_usage(use, r)
+            session = r["session"] or session
+            log(f"{repo} {tid}: Claude terminó ({'bien' if r['ok'] else 'con error'})")
+            try:
+                sync_progress(d, default, tid)
+            except Exception as e:
+                log(f"{repo} {tid}: no he podido subir el avance de las subtareas: {e}")
+            data, report = extract_json(r["text"])
+        why = unfinished(r, data, d)
+        if why and tries:
+            r = {**r, "ok": False}
+            report = (f"Tras {tries} intentos de que siguiera sola, no ha acabado: {why}\n\n" + (report or "")).strip()
         questions = clean_questions(data.get("preguntas"))
         if r["ok"] and questions:
             return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions, [],
