@@ -28,6 +28,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -46,6 +47,7 @@ DEFAULTS = {
     "claude_args": ["--dangerously-skip-permissions"],
     "code": "code",
     "ntfy_topic": "",            # opcional: aviso al móvil vía https://ntfy.sh/<tema>
+    "recordatorio_minutos": 60,  # repite el aviso de una pregunta sin responder cada tantos minutos (0 = nunca)
     "self_update": True,         # hace git pull del repo tablero y se reinicia si hay versión nueva
     "clone_url": "https://github.com/{repo}.git",
     # Carpetas locales (no están en GitHub) que algún repo usa con una ruta relativa como «../rpg-books»:
@@ -1208,6 +1210,9 @@ def create_pr(cfg, repo, d, base, branch, title, body):
 
 
 BOARD_URL = "https://dhexen.github.io/tablero/"
+NTFY_ATTEMPTS, NTFY_RETRY_SECONDS = 3, 5
+# Preguntas sin responder: (repo, id) -> (hora del último aviso, título, preguntas). Solo en memoria.
+PENDING_QUESTIONS = {}
 
 
 def ntfy_token(cfg):
@@ -1232,14 +1237,14 @@ def ntfy_topic_check(cfg):
 
 def notify(cfg, title, msg, url=None, kind="ok", task=None):
     """Aviso al móvil con ntfy (https://ntfy.sh).
-    kind: arranque (silencioso), inicio, ok, pregunta y error (prioridad alta). task=(repo, id) enlaza a su ficha.
+    kind: arranque (silencioso), inicio, ok, pregunta, recordatorio y error (prioridad alta). task=(repo, id) enlaza a su ficha.
     Con prioridad baja (2) muchos móviles no enseñan el aviso: solo la usa el «agente en marcha»."""
     topic = cfg.get("ntfy_topic")
     if not topic:
         return
     tags = {"arranque": ["robot"], "inicio": ["robot"], "ok": ["white_check_mark"], "pregunta": ["question"],
-            "error": ["warning"]}[kind]
-    priority = {"arranque": 2, "inicio": 3, "ok": 3, "pregunta": 4, "error": 4}[kind]
+            "error": ["warning"], "recordatorio": ["alarm_clock"]}[kind]
+    priority = {"arranque": 2, "inicio": 4, "ok": 3, "pregunta": 5, "error": 4, "recordatorio": 5}[kind]
     board = BOARD_URL + (f"#tarea={task[0]}:{task[1]}" if task else "")
     actions = []
     if url:
@@ -1251,14 +1256,25 @@ def notify(cfg, title, msg, url=None, kind="ok", task=None):
     token = ntfy_token(cfg)
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    try:
-        req = urllib.request.Request(cfg.get("ntfy_server", "https://ntfy.sh").rstrip("/"),
-                                     data=json.dumps(payload).encode("utf-8"), method="POST", headers=headers)
-        urllib.request.urlopen(req, timeout=15)
-        return True
-    except Exception as e:  # el aviso no debe tumbar al agente
-        log(f"No he podido avisar por ntfy: {e}")
-        return False
+    what = f"«{title}» ({kind})"
+    error = None
+    for attempt in range(1, NTFY_ATTEMPTS + 1):
+        try:
+            req = urllib.request.Request(cfg.get("ntfy_server", "https://ntfy.sh").rstrip("/"),
+                                         data=json.dumps(payload).encode("utf-8"), method="POST", headers=headers)
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                log(f"Aviso ntfy enviado: {what}, HTTP {resp.status}" + (f" (intento {attempt})" if attempt > 1 else ""))
+            return True
+        except urllib.error.HTTPError as e:
+            error = f"HTTP {e.code}"
+            if e.code < 500 and e.code != 429:   # 4xx (tema o token mal): reintentar no sirve
+                break
+        except Exception as e:
+            error = str(e)
+        if attempt < NTFY_ATTEMPTS:
+            time.sleep(NTFY_RETRY_SECONDS * attempt)
+    log(f"No he podido avisar por ntfy {what}: {error}")   # el aviso no debe tumbar al agente
+    return False
 
 
 def first_lines(text, n=4):
@@ -1322,6 +1338,7 @@ def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, q
     notify(cfg, f"{tid} · necesita tu respuesta",
            f"{repo.split('/')[1]}: {title}\n\n" + "\n".join("• " + q["title"].removeprefix("Decidir: ") for q in questions)
            + (f"\n\n{limits_line(use['limits'])}" if use["limits"] else ""), kind="pregunta", task=(repo, tid))
+    PENDING_QUESTIONS[(repo, tid)] = (time.time(), title, [q["title"] for q in questions])
 
 
 def branch_from_pr(pr):
@@ -1825,6 +1842,33 @@ def check(cfg):
     return ok
 
 
+def remind_pending(cfg):
+    """Repite el aviso de las preguntas que siguen sin responder (cada `recordatorio_minutos`, 0 = nunca)."""
+    every = float(cfg.get("recordatorio_minutos", 60) or 0) * 60
+    if not every:
+        return
+    for (repo, tid), (last, title, qs) in list(PENDING_QUESTIONS.items()):
+        if time.time() - last < every:
+            continue
+        try:
+            d = ensure_clone(cfg, repo)
+            git(d, "fetch", "-q", "origin", timeout=120)
+            text = read_board(d, default_branch(d))
+            lines = (text or "").replace("\r\n", "\n").split("\n")
+            waiting = any(b["id"] == tid and (get_field(lines, b, "agent") or "").lower() == "esperando"
+                          for b in task_blocks(lines))
+        except Exception as e:
+            log(f"{repo} {tid}: no he podido comprobar si sigue esperando: {e}")
+            continue
+        if not waiting:
+            PENDING_QUESTIONS.pop((repo, tid), None)
+            continue
+        notify(cfg, f"{tid} · sigue esperando tu respuesta",
+               f"{repo.split('/')[1]}: {title}\n\n" + "\n".join("• " + q.removeprefix("Decidir: ") for q in qs),
+               kind="recordatorio", task=(repo, tid))
+        PENDING_QUESTIONS[(repo, tid)] = (time.time(), title, qs)
+
+
 def main():
     cfg = load_config()
     # Secretos (GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN…) para git, gh y claude: sin ellos, tras reiniciar sin
@@ -1833,10 +1877,17 @@ def main():
     if "--probar-aviso" in sys.argv:
         if not cfg.get("ntfy_topic"):
             sys.exit("No hay «ntfy_topic» en la configuración.")
-        sent = notify(cfg, "T-000 · lista para revisar", "test: Aviso de prueba del agente del tablero\n\n"
-                      "Así te llegará cada tarea terminada. Pulsa para abrir el pull request.",
-                      "https://github.com/dhexen/tablero", kind="ok")
-        sys.exit(print("Aviso enviado.") if sent else 1)
+        tests = [("inicio", "T-000 · el PC ha empezado", "test: Así avisa cuando una tarea arranca."),
+                 ("pregunta", "T-000 · necesita tu respuesta", "test: Así avisa cuando hay preguntas.\n\n• ¿Opción A o B?"),
+                 ("ok", "T-000 · lista para revisar", "test: Así te llegará cada tarea terminada.")]
+        sent = True
+        for kind, title, msg in tests:
+            ok = notify(cfg, title, msg, "https://github.com/dhexen/tablero" if kind == "ok" else None, kind=kind,
+                        task=("dhexen/tablero", "T-000") if kind != "ok" else None)
+            print(f"{kind}: {'enviado' if ok else 'FALLÓ'}")
+            sent = sent and ok
+            time.sleep(2)
+        sys.exit(print("Avisos enviados. Si no te llegan al móvil, mira la sección «Si no llegan los avisos» del README.") if sent else 1)
     if "--comprobar" in sys.argv:
         sys.exit(0 if check(cfg) else 1)
     os.makedirs(cfg["workdir"], exist_ok=True)
@@ -1903,6 +1954,10 @@ def main():
                 running[hit[0]] = t
                 t.start()
                 continue
+        try:
+            remind_pending(cfg)
+        except Exception as e:
+            log(f"Error en los recordatorios: {e}")
         mins = int(cfg.get("usage_refresh_minutes") or 0)
         if not running and mins and time.time() - USAGE_STATE["published"] > mins * 60:
             try:
