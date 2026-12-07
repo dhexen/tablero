@@ -1676,7 +1676,7 @@ def stage_attachments(d, default, tid, block):
     if not got:
         return ""
     return ("\n\nHay archivos adjuntos a la tarea (campo `attachments`: `from: peticion` son muestras de lo que se pide, "
-            "`from: respuesta` son archivos que adjunto al revisar). Los he copiado a estas rutas, que git ignora; "
+            "`from: respuesta` son archivos que adjunto al responder tus preguntas o al pedir cambios; los llamados «Pregunta N · …» ilustran mi respuesta a la N-ésima pregunta «Decidir»). Los he copiado a estas rutas, que git ignora; "
             "ábrelos con Read y no los añadas a los commits:\n" + "\n".join(f"- {g}" for g in got))
 
 

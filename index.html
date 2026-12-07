@@ -1015,7 +1015,8 @@ async function dismissError(repo, id) {
 
 /* Respuestas a las preguntas del agente: cada subtarea «Decidir» respondida pasa a
    hecha con su `answer`, y la tarea vuelve a la cola para que el PC la retome. */
-async function answerTask(repo, id, answers) {
+async function answerTask(repo, id, answers, prepared) {
+  let uploaded = null;
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
     const doc = jsyaml.load(text);
@@ -1027,7 +1028,12 @@ async function answerTask(repo, id, answers) {
       if (answers[o.title] != null) { o.status = "hecho"; delete o.done; o.answer = answers[o.title]; }
       return o;
     });
-    const out = setTaskFields(text, id, { subtasks: subs, agent: "cola", updated: todayISO() });
+    const changes = { subtasks: subs, agent: "cola", updated: todayISO() };
+    if (prepared && prepared.length) {
+      if (!uploaded) uploaded = await uploadAttachments(repo, id, prepared, "respuesta");
+      changes.attachments = [...parseAttachments(t.attachments), ...uploaded].map((a) => ({ name: a.name, path: a.path, from: a.from }));
+    }
+    const out = setTaskFields(text, id, changes);
     try {
       await putBoardFile(repo, config.token, out, sha, `Tablero: respuestas a las preguntas de ${id}`);
       return { text: out };
@@ -1649,22 +1655,38 @@ function answerForm(t) {
   const sets = open.map((s, i) => {
     const name = `q${i}`;
     const other = h("input", { type: "text", "aria-label": "Otra respuesta", placeholder: "Otra respuesta…", oninput: (e) => { e.target.closest("fieldset").querySelector("input[value='__otra']").checked = true; } });
-    return h("fieldset", { "data-title": s.title },
+    const files = h("input", { type: "file", multiple: "", accept: "image/*,.pdf,.txt,.log" });
+    return h("fieldset", { "data-title": s.title, onpaste: (e) => {   // pegar una captura con Ctrl+V
+        const imgs = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => f.type.startsWith("image/"));
+        if (!imgs.length) return;
+        const dt = new DataTransfer(); for (const f of files.files) dt.items.add(f);
+        imgs.forEach((f, n) => dt.items.add(new File([f], `captura-${Date.now().toString(36)}${n}.${(f.type.split("/")[1] || "png").replace("jpeg", "jpg")}`, { type: f.type })));
+        files.files = dt.files; e.preventDefault(); } },
       h("legend", null, s.title.replace(/^decidir:\s*/i, "")),
       s.notes ? h("p", { class: "why" }, s.notes) : null,
       s.options.map((o) => h("label", null, h("input", { type: "radio", name, value: o }), h("span", null, o))),
-      h("label", null, h("input", { type: "radio", name, value: "__otra" }), h("span", { style: "flex:1" }, s.options.length ? "Otra:" : "Tu respuesta:", other)));
+      h("label", null, h("input", { type: "radio", name, value: "__otra" }), h("span", { style: "flex:1" }, s.options.length ? "Otra:" : "Tu respuesta:", other)),
+      h("label", { class: "filepick" }, "Capturas o archivos (opcional, máx. 5 MB; también puedes pegar una imagen)", files));
   });
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    const form = e.currentTarget;
     const answers = {};
+    const prepared = [];
     for (const fs of e.currentTarget.querySelectorAll("fieldset")) {
       const pick = fs.querySelector("input[type=radio]:checked");
       const val = !pick ? "" : pick.value === "__otra" ? fs.querySelector("input[type=text]").value.trim() : pick.value;
       if (!val) { err.textContent = `Falta responder: «${fs.querySelector("legend").textContent}».`; return; }
       answers[fs.dataset.title] = val;
     }
-    closeTask(); doAnswer(t.repo, t.id, answers);
+    let n = 0;
+    try {
+      for (const fs of form.querySelectorAll("fieldset")) {
+        n++;
+        for (const p of await prepareFiles(fs.querySelector("input[type=file]").files)) prepared.push({ ...p, name: `Pregunta ${n} · ${p.name}`, stored: `p${n}-${p.stored}` });
+      }
+    } catch (x) { err.textContent = x.message; return; }
+    closeTask(); doAnswer(t.repo, t.id, answers, prepared);
   };
   return h("section", null, h("h3", null, "El PC necesita que decidas"),
     h("form", { class: "answers", onsubmit: submit },
@@ -2016,10 +2038,10 @@ $("proj-form").addEventListener("submit", async (e) => {
 });
 
 /* ---------- responder al agente ---------- */
-async function doAnswer(repo, id, answers) {
+async function doAnswer(repo, id, answers, prepared) {
   toast(`Enviando tus respuestas a ${id}…`);
   try {
-    const r = await answerTask(repo, id, answers);
+    const r = await answerTask(repo, id, answers, prepared);
     const i = state.projects.findIndex((p) => p.repo === repo);
     if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
     renderAll();
