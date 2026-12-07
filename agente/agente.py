@@ -953,8 +953,10 @@ def describe_results(e):
     return out
 
 
-def live_event(e):
-    task = getattr(CURRENT, "task", None)
+def live_event(e, task=None):
+    # Se llama desde el hilo que lee la salida de Claude, donde CURRENT (threading.local) está vacío: la tarea
+    # tiene que venir como argumento.
+    task = task or getattr(CURRENT, "task", None)
     lines = describe_event(e) + describe_results(e)
     if not task or not lines:
         return
@@ -1073,7 +1075,8 @@ def run_claude(cfg, d, prompt, session=None, model=None):
     if session:
         args += ["--resume", session]
     task = getattr(CURRENT, "task", None)
-    p = run_until_result(args, d, int(cfg["timeout_minutes"]) * 60, claude_env(cfg), on_event=live_event,
+    p = run_until_result(args, d, int(cfg["timeout_minutes"]) * 60, claude_env(cfg),
+                         on_event=lambda e: live_event(e, task),
                          should_stop=(lambda: stop_requested(*task)) if task else None)
     if p.timed_out:
         return {"ok": False, "text": f"Claude no terminó en {cfg['timeout_minutes']} minutos y lo he parado.",
