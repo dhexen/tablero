@@ -18,6 +18,7 @@ Uso:  python3 agente.py            (bucle, lo arranca el servicio de systemd)
       python3 agente.py --probar-aviso (manda un aviso de prueba por ntfy)
 """
 import datetime
+import glob
 import json
 import os
 import re
@@ -957,6 +958,8 @@ def live_event(e, task=None):
     # Se llama desde el hilo que lee la salida de Claude, donde CURRENT (threading.local) está vacío: la tarea
     # tiene que venir como argumento.
     task = task or getattr(CURRENT, "task", None)
+    if task and e.get("type") == "system" and e.get("session_id"):
+        live_set(task[0], task[2], sesion=e["session_id"])
     lines = describe_event(e) + describe_results(e)
     if not task or not lines:
         return
@@ -967,6 +970,61 @@ def live_event(e, task=None):
             t["actividad"] = (t["actividad"] + [f"{stamp} {x}" for x in lines])[-LIVE_LOG_MAX:]
             t["actividad_hora"] = now_iso()
             LIVE["dirty"] = True
+
+
+CONV_MAX = 400          # entradas de la conversación que se publican (las más recientes)
+CONV_TEXT_MAX = 2000    # caracteres por mensaje de Claude
+
+
+def conv_file(repo, tid):
+    return f"conversacion-{repo.replace('/', '-')}-{tid}.json"
+
+
+def session_transcript(sid):
+    """Registro de la sesión que guarda Claude Code (~/.claude/projects/<carpeta>/<sesión>.jsonl)."""
+    if not sid or not re.fullmatch(r"[\w-]+", sid):
+        return None
+    hits = glob.glob(os.path.join(os.path.expanduser("~/.claude/projects"), "*", f"{sid}.jsonl"))
+    return max(hits, key=os.path.getmtime) if hits else None
+
+
+def conversation(sid):
+    """La conversación de Claude en la tarea (lo que dice, lo que hace y los errores), leída de su registro: lo
+    mismo que se ve en una sesión de VS Code, para enseñarlo en el tablero."""
+    path = session_transcript(sid)
+    if not path:
+        return None
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(d, dict) or d.get("type") not in ("assistant", "user") or d.get("isSidechain"):
+                continue
+            try:
+                hora = datetime.datetime.fromisoformat(str(d.get("timestamp", "")).replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M")
+            except ValueError:
+                hora = ""
+            content = (d.get("message") or {}).get("content")
+            if d["type"] == "user":
+                if isinstance(content, str) and content.strip():   # lo que le manda el agente (petición, respuestas…)
+                    out.append({"h": hora, "k": "agente", "s": content.strip()[:CONV_TEXT_MAX]})
+                elif isinstance(content, list):
+                    for line_ in describe_results({"type": "user", "message": {"content": content}}):
+                        out.append({"h": hora, "k": "error", "s": line_})
+                continue
+            for c in content if isinstance(content, list) else []:
+                if not isinstance(c, dict):
+                    continue
+                if c.get("type") == "text" and str(c.get("text") or "").strip():
+                    out.append({"h": hora, "k": "claude", "s": str(c["text"]).strip()[:CONV_TEXT_MAX]})
+                elif c.get("type") == "tool_use":
+                    what = describe_event({"type": "assistant", "message": {"content": [c]}})
+                    if what:
+                        out.append({"h": hora, "k": "accion", "s": what[0]})
+    return out[-CONV_MAX:]
 
 
 def publish_live(cfg, force=False):
@@ -989,9 +1047,22 @@ def publish_live(cfg, force=False):
                 pass
             tareas.append(d)
         files = {"estado.json": {"updated": now_iso(), "tareas": tareas}}
+        for d in tareas:
+            if d.get("sesion"):
+                d["conversacion"] = conv_file(d["repo"], d["id"])
         if LIVE["limits"]:
             files["uso.json"] = {"updated": LIVE["limits_at"], **LIVE["limits"]}
         LIVE["dirty"], LIVE["pushed"] = False, time.time()
+    for d in tareas:
+        if d.get("conversacion"):
+            try:
+                conv = conversation(d["sesion"])
+            except OSError:
+                conv = None
+            if conv is not None:
+                files[d["conversacion"]] = {"updated": now_iso(), "repo": d["repo"], "id": d["id"], "entradas": conv}
+            else:
+                d.pop("conversacion")
     try:
         g = os.path.join(cfg["workdir"], "estado.git")
         if not os.path.isdir(g):
@@ -1075,6 +1146,8 @@ def run_claude(cfg, d, prompt, session=None, model=None):
     if session:
         args += ["--resume", session]
     task = getattr(CURRENT, "task", None)
+    if task and session:
+        live_set(task[0], task[2], sesion=session)
     p = run_until_result(args, d, int(cfg["timeout_minutes"]) * 60, claude_env(cfg),
                          on_event=lambda e: live_event(e, task),
                          should_stop=(lambda: stop_requested(*task)) if task else None)

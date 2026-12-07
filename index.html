@@ -59,6 +59,13 @@ a{color:var(--accent)}
 .live .acts li:last-child{color:var(--ink)}
 .live .acts li.err{color:#d33;font-weight:600}
 .live .beat{font-size:12px;color:var(--muted);margin:0 0 6px}
+.live .conv{margin:4px 0 10px;padding:8px 10px;max-height:480px;overflow:auto;border:1px solid var(--line);border-radius:7px;background:var(--sunken);font-size:13px}
+.live .conv .e{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere}
+.live .conv .e .t{color:var(--muted);font-size:11px;margin-right:6px}
+.live .conv .claude{color:var(--ink)}
+.live .conv .accion{color:var(--muted);font:12px/1.4 ui-monospace,Menlo,Consolas,monospace}
+.live .conv .agente{color:var(--muted);font-style:italic;max-height:5.5em;overflow:hidden}
+.live .conv .error{color:#d33;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace}
 .usage .ut{font-weight:600;color:var(--ink)}
 .usage .uw{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
 .usage .ubar{display:inline-block;width:56px;height:6px;border-radius:3px;background:var(--sunken);overflow:hidden}
@@ -1745,6 +1752,44 @@ function liveBlock(t) {
   fillLive(box, t);
   return h("section", null, h("h3", null, "Qué está haciendo el PC"), box);
 }
+/* Conversación completa de Claude en la tarea (lo que dice, hace y los errores), que el agente publica cada
+   minuto en la rama «uso» a partir del registro de la sesión. Se pide al pulsar «Ver conversación». */
+const convState = {};   // "repo:id" -> { open, data, err, loading, file }
+async function loadConv(key, file) {
+  const c = convState[key]; if (!c || c.loading) return;
+  c.loading = true;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${usageRepo()}/contents/${file}?ref=uso`, { headers: ghHeaders(config.token, true), cache: "no-store" });
+    if (res.ok) { c.data = await res.json(); c.err = null; } else c.err = res.status === 404 ? "El PC aún no ha publicado la conversación (lo hace cada minuto)." : `GitHub respondió con el error ${res.status}.`;
+  } catch (e) { c.err = "No he podido leer la conversación: " + e.message; }
+  c.loading = false;
+  refreshLiveViews();
+}
+function refreshOpenConvs() {
+  for (const [key, c] of Object.entries(convState)) if (c.open && c.file) loadConv(key, c.file);
+}
+function convBlock(t, l, box) {
+  const key = `${t.repo}:${t.id}`;
+  if (!l || !l.conversacion) return [h("p", { class: "beat" }, "La conversación completa estará disponible cuando el PC tenga la versión nueva del agente (se actualiza al acabar las tareas en marcha).")];
+  const c = convState[key] || (convState[key] = { open: false });
+  c.file = l.conversacion;
+  const btn = h("button", { class: "btn", type: "button", onclick: () => {
+    c.open = !c.open;
+    if (c.open && !c.data) loadConv(key, c.file); else refreshLiveViews();
+  } }, c.open ? "Ocultar conversación" : "Ver conversación");
+  const out = [h("div", { class: "move" }, btn)];
+  if (!c.open) return out;
+  if (c.err) out.push(h("p", { class: "warn" }, c.err));
+  if (!c.data) { out.push(h("p", { class: "missing" }, "Cargando…")); return out; }
+  const label = { claude: "", accion: "▸ ", agente: "Agente: ", error: "" };
+  const list = h("div", { class: "conv" }, (c.data.entradas || []).map((e) =>
+    h("div", { class: `e ${e.k}` }, h("span", { class: "t" }, e.h || ""), (label[e.k] || "") + e.s)));
+  const prev = box.querySelector(".conv");
+  const atEnd = !prev || prev.scrollHeight - prev.scrollTop - prev.clientHeight < 24;
+  requestAnimationFrame(() => { if (atEnd) list.scrollTop = list.scrollHeight; else if (prev) list.scrollTop = prev.scrollTop; });
+  out.push(list, h("p", { class: "beat" }, `Conversación publicada por el PC hace ${minsSince(c.data.updated)} min · se actualiza cada minuto.`));
+  return out;
+}
 function fillLive(box, t) {
   const l = liveOf(t);
   const silent = pcSilentMins();
@@ -1761,6 +1806,7 @@ function fillLive(box, t) {
     }
     if (l.latido) items.push(h("p", { class: "beat" }, l.latido));
     if (state.live && state.live.updated) items.push(h("p", { class: "beat" }, `Datos del PC de hace ${minsSince(state.live.updated)} min · el tablero se actualiza cada 30 s.`));
+    if (!state.demo) items.push(...convBlock(t, l, box));
   } else items.push(h("p", { class: "missing" }, state.live ? "El PC todavía no ha dado datos de esta tarea (se actualiza cada 30 s)." : "Sin datos en directo del PC."));
   if (silent) items.push(h("p", { class: "warn" }, `El PC no da señales desde hace ${silent} min: puede que esté apagado o sin red.`));
   else if (idle != null && idle >= STALL_MIN) items.push(h("p", { class: "warn" }, `Lleva ${idle} min sin hacer nada visible: puede estar atascada. Si la paras, luego puedes reintentarla donde se quedó o con indicaciones.`));
@@ -2035,7 +2081,7 @@ setInterval(async () => {
   if (!busy && Date.now() - (state.usageAt || 0) < 600000) return;
   state.usageAt = Date.now();
   await loadUsage(); renderUsage();
-  if (busy) { renderBoard(); refreshLiveViews(); }
+  if (busy) { renderBoard(); refreshLiveViews(); refreshOpenConvs(); }
 }, 30000);
 // Mientras el PC tenga algo en cola o en marcha, releo cada minuto para ver cómo va.
 setInterval(() => {
