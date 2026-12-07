@@ -27,7 +27,10 @@ fuera del rango que reparte el DHCP del router (192.168.1.128-253), con el route
   línea de cron.
 - Ver cómo va: `ssh root@<NAS>` y `/mnt/sda2/tablero-despertar/arranque.sh status` (registro en `/tmp/despertar.log`,
   última lectura en `/tmp/despertar.ultimo`).
-- La contraseña de root/web de Alt-F está en el portátil, en `~/.config/minipc/nas-clave`.
+- La contraseña de root/web de Alt-F está en el portátil, en `~/.config/minipc/nas-clave` (copias en el PC Windows,
+  `credenciales-casa/`, y en el NAS, `/mnt/sda2/credenciales-casa/`).
+- SSH con clave: `arranque.sh` repone `/root/.ssh/authorized_keys` desde `authorized_keys` del mismo directorio (Alt-F
+  no guarda `/root`). Su SSH (dropbear de 2017) solo firma con ssh-rsa: `-o PubkeyAcceptedAlgorithms=+ssh-rsa`.
 - El router anuncia como primer DNS una IP que no responde; el script pone el router (`DNS` en `despertar.conf`)
   delante en `/etc/resolv.conf`.
 
