@@ -353,4 +353,4 @@ tasks:
     why: "Al responder preguntas sobre cosas físicas (p. ej. la BIOS del mini PC en T-003 de test) una foto de la pantalla explica más que el texto; ahora solo se puede adjuntar al crear la tarea o al pedir cambios."
     status: en_curso
     updated: 2026-12-07
-    agent: cola
+    agent: trabajando
