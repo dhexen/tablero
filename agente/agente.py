@@ -1559,6 +1559,24 @@ def branch_from_pr(pr):
     return (p.stdout.strip() or None) if p.returncode == 0 else None
 
 
+def open_pr_branch(pr):
+    """Rama del pull request si sigue abierto (si está fusionado o cerrado, no se reutiliza)."""
+    m = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)", pr or "")
+    gh = shutil.which("gh")
+    if not m or not gh:
+        return None
+    p = run([gh, "pr", "view", m.group(2), "--repo", m.group(1), "--json", "headRefName,state",
+             "-q", 'select(.state == "OPEN") | .headRefName'], check=False)
+    return (p.stdout.strip() or None) if p.returncode == 0 else None
+
+
+PRIOR_WORK = """
+
+Esta tarea ya tiene un pull request abierto con trabajo de ejecuciones anteriores, y estás en su misma rama
+({branch}). Antes de nada mira qué hay hecho (`git log --oneline {base}..HEAD`, `git diff --stat {base}...HEAD`, el
+informe anterior en `agent_notes`) y parte de ahí: no rehagas lo que ya está ni empieces de cero."""
+
+
 def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, use, model=None, session=None,
            learned=None, new_tasks=None):
     ahead = save_branch(d, base, tid, "cambios sin commit", branch)
@@ -1668,6 +1686,13 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
     request = (fields.get("agent_request") or "").strip()     # «Pedir cambios al PC» desde el tablero
     work_branch = fields.get("agent_branch") or (branch_from_pr(fields.get("pr")) if request else None)
     resuming = bool(session) or bool(request and work_branch)
+    # Vuelve a «En curso» (el tablero olvida sesión y rama) pero tiene un pull request abierto: se sigue en su rama.
+    prior = None
+    if not resuming and fields.get("pr"):
+        try:
+            prior = open_pr_branch(fields.get("pr"))
+        except Exception as e:
+            log(f"{repo} {tid}: no he podido mirar su pull request: {e}")
     verb = "aplica los cambios que pediste en" if request else ("retoma" if resuming else "empieza")
     log(f"{repo} {tid}: {verb} «{title}» (rama base {base})")
     commit_board(d, default, tid, {"agent": "trabajando", "agent_stop": None, "updated": today()},
@@ -1682,7 +1707,9 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
     branch = None
     try:
         git(d, "fetch", "-q", "origin")
-        branch = checkout_work_branch(d, base, tid, title, work_branch if resuming else None)
+        branch = checkout_work_branch(d, base, tid, title, work_branch if resuming else prior)
+        if prior and branch == prior:
+            log(f"{repo} {tid}: tiene un pull request abierto; sigo en su rama {branch}")
         git_exclude(d, PROGRESS_FILE)
         if not resuming:
             try:
@@ -1698,6 +1725,8 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         except Exception as e:
             log(f"{repo} {tid}: adjuntos: {e}")
             attach = ""
+        if prior and branch == prior:
+            attach += PRIOR_WORK.format(branch=branch, base=base)
         manual = pick_model(cfg, fields.get("model"))   # fijado a mano desde el tablero: manda
         if not resuming:
             plan_model = pick_model(cfg, cfg["models"]["plan"])
