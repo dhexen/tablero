@@ -368,3 +368,29 @@ tasks:
         status: hecho
       - title: "Probar en navegador y actualizar documentación"
         status: hecho
+  - id: T-019
+    title: "Rematar el paso del agente al mini PC"
+    description: "El agente ya funciona en el mini PC (192.168.1.20), que se apaga solo sin trabajo y lo enciende el NAS (192.168.1.21, Alt-F) por Wake-on-LAN cuando el tablero escribe la señal de la rama despertar. Falta probarlo de punta a punta con una tarea real y dejar recogidos los cabos sueltos."
+    why: "Que el portátil se pueda apagar y guardar y las tareas del tablero las haga el mini PC sin depender de él."
+    status: pendiente
+    updated: 2026-12-07
+    notes: "Hecho el 07/12: agente pasado al mini PC, apagado automático visto, WoL desde el NAS probado (35 s), señal del tablero funcionando (el NAS vio una a las 21:28), IPs fijas en ambos (el router de la operadora no deja reservas). Credenciales en el portátil, ~/.config/minipc/ (clave, nas-clave) y ~/.ssh/id_ed25519_minipc."
+    subtasks:
+      - title: "Probar de punta a punta: tarea en cola con el mini PC apagado, el NAS lo enciende, el agente la hace y se apaga"
+        status: pendiente
+      - title: "Comprobar que el agente del mini PC acaba una tarea real (Claude, gh, push y pull request)"
+        status: pendiente
+      - title: "Dar acceso SSH al mini PC y al NAS desde otro equipo (hoy solo el portátil tiene las claves)"
+        status: pendiente
+      - title: "Cerrar T-003b en test: el ciclo de apagado y encendido ya se observó"
+        status: pendiente
+      - title: "Fusionar la rama de T-003b y actualizar el kit minipc/ de test (IP fija, despertador en el NAS, sin emisor del portátil)"
+        status: pendiente
+      - title: "Quitar el temporizador de WoL del portátil (minipc-despertar-tareas.timer)"
+        status: pendiente
+      - title: "NAS: desactivar telnet y dejar solo SSH"
+        status: pendiente
+      - title: "Decidir: qué hacer con el DNS 192.168.1.145 que anuncia el router y no responde"
+        status: pendiente
+        notes: "El usuario 1234 no puede cambiar el DHCP del router. Opciones: pedir el usuario de administrador a la operadora, o dejarlo (el mini PC y el NAS ya usan el router como DNS)."
+        options: ["Pedir el usuario de administrador a la operadora y quitarlo", "Dejarlo así"]
