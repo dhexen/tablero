@@ -36,6 +36,7 @@ Para no gastar tokens de más, cada fase usa el modelo justo:
 - Ver qué hace: `journalctl --user -u tablero-agente -f`
 - Comprobar la configuración: `python3 ~/tablero/agente/agente.py --comprobar`
 - Configuración: `~/.config/tablero-agente/config.json` (repos, ramas base, tiempo máximo, aviso por ntfy, modelos). Tras cambiarla: `systemctl --user restart tablero-agente`.
+- Avisos: al empezar una tarea (prioridad alta), al dejar preguntas (máxima prioridad) y, si siguen sin responder, un recordatorio cada `recordatorio_minutos` (60; 0 lo desactiva). Cada envío queda en el log y se reintenta 3 veces si falla la red. Los recordatorios se pierden si el servicio se reinicia.
 - Probar el aviso al móvil: `python3 ~/tablero/agente/agente.py --probar-aviso` (necesita `ntfy_topic` en la configuración y la app ntfy suscrita a ese tema).
 - Carpetas locales que algún repo usa con una ruta relativa (p. ej. `../rpg-books`): añádelas en `links` de la configuración, `{"rpg-books": "~/Documentos/proyecto/rol/rpg-books"}`, y el agente crea el enlace junto a sus copias de los repos al arrancar.
 - Pedir cambios: en una tarea en revisión con pull request, la ficha del tablero tiene «Pedir cambios al PC». El agente sigue en la misma rama y conversación de Claude, y actualiza el mismo pull request.
@@ -70,6 +71,8 @@ python3 -c "import secrets; print('tablero-' + secrets.token_urlsafe(18))"
 ```
 
 Si reservas el tema con una cuenta de ntfy, guarda el token de acceso como `NTFY_TOKEN=tk_…` en `secretos`. El agente lo manda como `Authorization: Bearer`. Al arrancar y en `--comprobar` avisa si el tema parece adivinable.
+
+**Si no llegan los avisos.** Ejecuta `python3 agente.py --probar-aviso` (manda un aviso de inicio, uno de pregunta y uno de fin). Luego mira `journalctl --user -u tablero-agente | grep ntfy`: «Aviso ntfy enviado … HTTP 200» significa que ntfy lo aceptó y el fallo está en el móvil (suscripción a ese tema, ahorro de batería que retrasa la app ntfy, aviso silenciado o prioridad baja bloqueada en ajustes de Android). «No he podido avisar» indica el problema de red o de token.
 
 **Si alguien entra en el PC** con tu usuario, tiene lo mismo que el agente: el token y los clones. Por eso importa que el token no tenga Administration y caduque. Si sospechas algo, revoca el token en GitHub › Settings › Developer settings y crea otro.
 
