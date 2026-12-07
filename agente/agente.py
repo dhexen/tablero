@@ -562,6 +562,10 @@ IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el
   ```json
   {"preguntas": [{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}]}
   ```
+- Cada vez que empieces o acabes una subtarea, escribe en `.agente-progreso.json` (en la raíz del repo; git lo
+  ignora, no lo añadas a los commits) la lista COMPLETA de subtareas con su estado actual, con los mismos títulos que
+  en el plan: [{"title": "…", "status": "en_curso"}, {"title": "…", "status": "hecho"}, …]. Estados: «pendiente»,
+  «en_curso» o «hecho». El agente lo lleva al tablero cada minuto para que se vea cómo avanzas.
 - Mientras trabajas, ve contando en una frase o dos qué haces y por qué antes de cada paso importante (el tablero
   enseña esas frases como «Paso a paso», sin código ni salidas de órdenes).
 - Si en esta petición hay cosas nuevas que no estaban en las subtareas, añádelas en «subtareas» (título corto,
@@ -731,6 +735,41 @@ def subtasks_change(text, tid, updates, extra=()):
     titles = {x.get("title") for x in merged}
     merged += [dict(q) for q in extra if q["title"] not in titles]
     return {"subtasks": merged} if merged != existing else {}
+
+
+PROGRESS_FILE = ".agente-progreso.json"
+PROGRESS_SENT = {}   # (dir, id) -> último contenido subido
+
+
+def git_exclude(d, name):
+    """Que git ignore `name` en este clon (.git/info/exclude), sin tocar el .gitignore del repo."""
+    try:
+        with open(os.path.join(d, ".git", "info", "exclude"), "a+", encoding="utf-8") as f:
+            f.seek(0)
+            if name not in f.read().split("\n"):
+                f.write(f"\n{name}\n")
+    except OSError as e:
+        log(f"No he podido ignorar {name}: {e}")
+
+
+def sync_progress(d, default, tid):
+    """Si Claude ha cambiado .agente-progreso.json, sube los estados de las subtareas al tablero."""
+    try:
+        with open(os.path.join(d, PROGRESS_FILE), encoding="utf-8") as f:
+            raw = f.read()
+    except OSError:
+        return
+    if PROGRESS_SENT.get((d, tid)) == raw:
+        return
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return   # a medio escribir: el minuto que viene
+    subs = clean_subtasks(data.get("subtareas") if isinstance(data, dict) else data)
+    if not subs:
+        return
+    commit_board(d, default, tid, lambda text: subtasks_change(text, tid, subs), f"Agente: avance de {tid}")
+    PROGRESS_SENT[(d, tid)] = raw
 
 
 def current_block(d, default, tid):
@@ -1148,9 +1187,16 @@ def run_claude(cfg, d, prompt, session=None, model=None):
     task = getattr(CURRENT, "task", None)
     if task and session:
         live_set(task[0], task[2], sesion=session)
+
+    def every_minute():
+        try:   # subtareas que Claude va marcando en .agente-progreso.json
+            sync_progress(d, task[1], task[2])
+        except Exception as e:
+            log(f"{task[0]} {task[2]}: no he podido subir el avance de las subtareas: {e}")
+        return stop_requested(*task)
     p = run_until_result(args, d, int(cfg["timeout_minutes"]) * 60, claude_env(cfg),
                          on_event=lambda e: live_event(e, task),
-                         should_stop=(lambda: stop_requested(*task)) if task else None)
+                         should_stop=every_minute if task else None)
     if p.timed_out:
         return {"ok": False, "text": f"Claude no terminó en {cfg['timeout_minutes']} minutos y lo he parado.",
                 "session": session}
@@ -1588,6 +1634,13 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
     try:
         git(d, "fetch", "-q", "origin")
         branch = checkout_work_branch(d, base, tid, title, work_branch if resuming else None)
+        git_exclude(d, PROGRESS_FILE)
+        if not resuming:
+            try:
+                os.remove(os.path.join(d, PROGRESS_FILE))
+            except OSError:
+                pass
+        PROGRESS_SENT.pop((d, tid), None)
         open_vscode(cfg, d)
         fmt = {"repo": repo, "branch": branch, "base": base, "tid": tid}
         try:
