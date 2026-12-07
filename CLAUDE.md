@@ -36,6 +36,7 @@ Lo aprendido en tareas anteriores de este repo (lo apunta el agente del tablero 
 - index.html carga js-yaml desde CDN y no hay node_modules: para probar el JS solo se puede hacer `node --check` sobre el script extraído, y para el YAML usar python3 con yaml.
 - Para probar index.html en un navegador sin red: copiarlo quitando los <link> de fuentes y el <script> de js-yaml del CDN, inyectar un openTask(...) con una tarea falsa y lanzar `timeout 40 google-chrome --headless=new --no-sandbox --user-data-dir=<dir nuevo> --screenshot=...`; con los enlaces extern
 - Para ver qué hizo el agente en el PC: `journalctl --user -u tablero-agente --since "-2 days" | grep <repo>`; el agente no tiene tests, se prueba importando agente.py con importlib y sustituyendo `notify`, `git` y `read_board`.
+- Las mejoras del agente (`agente.py`) no afectan a las tareas ya en marcha: el agente se reinicia solo cuando acaban todas, así que lo que se ve en el tablero de esas tareas depende de la versión antigua.
 <!-- notas del agente: fin -->
 
 <!-- modelos: inicio (lo mantiene el agente del tablero) -->
