@@ -354,3 +354,13 @@ tasks:
     status: en_curso
     updated: 2026-12-07
     agent: trabajando
+    agent_model: sonnet
+    subtasks:
+      - title: "Selector de archivos en cada pregunta del formulario"
+        status: pendiente
+      - title: "Subir adjuntos al responder y guardarlos en la tarea"
+        status: pendiente
+      - title: "Agente: avisar a Claude de los adjuntos de las respuestas"
+        status: pendiente
+      - title: "Probar en navegador y actualizar documentación"
+        status: pendiente
