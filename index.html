@@ -54,9 +54,11 @@ a{color:var(--accent)}
 .usage:empty{display:none}
 .live p{margin:0 0 6px}
 .live .warn{background:var(--warn-bg);color:var(--warn-ink);border-radius:7px;padding:8px 10px}
-.live .acts{margin:4px 0 8px;padding-left:18px;font-size:13px;color:var(--muted);max-height:220px;overflow:auto}
-.live .acts li{margin:2px 0;overflow-wrap:anywhere}
-.live .acts li:first-child{color:var(--ink)}
+.live .acts{margin:4px 0 8px;padding:8px 10px;list-style:none;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;color:var(--muted);max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:7px;background:var(--sunken)}
+.live .acts li{margin:1px 0;overflow-wrap:anywhere}
+.live .acts li:last-child{color:var(--ink)}
+.live .acts li.err{color:#d33;font-weight:600}
+.live .beat{font-size:12px;color:var(--muted);margin:0 0 6px}
 .usage .ut{font-weight:600;color:var(--ink)}
 .usage .uw{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
 .usage .ubar{display:inline-block;width:56px;height:6px;border-radius:3px;background:var(--sunken);overflow:hidden}
@@ -1750,7 +1752,15 @@ function fillLive(box, t) {
   const items = [];
   if (l) {
     items.push(h("p", null, `Fase: ${l.fase} · lleva ${minsSince(l.inicio)} min · última actividad ${idle === 0 ? "ahora mismo" : `hace ${idle} min`}`));
-    if ((l.actividad || []).length) items.push(h("ol", { class: "acts" }, l.actividad.slice().reverse().map((a) => h("li", null, a))));
+    if ((l.actividad || []).length) {
+      const ol = h("ol", { class: "acts" }, l.actividad.map((a) => h("li", { class: a.includes("⚠") ? "err" : "" }, a)));
+      const prev = box.querySelector(".acts");
+      const atEnd = !prev || prev.scrollHeight - prev.scrollTop - prev.clientHeight < 24;
+      items.push(ol);
+      requestAnimationFrame(() => { if (atEnd) ol.scrollTop = ol.scrollHeight; else if (prev) ol.scrollTop = prev.scrollTop; });
+    }
+    if (l.latido) items.push(h("p", { class: "beat" }, l.latido));
+    if (state.live && state.live.updated) items.push(h("p", { class: "beat" }, `Datos del PC de hace ${minsSince(state.live.updated)} min · el tablero se actualiza cada 30 s.`));
   } else items.push(h("p", { class: "missing" }, state.live ? "El PC todavía no ha dado datos de esta tarea (se actualiza cada 30 s)." : "Sin datos en directo del PC."));
   if (silent) items.push(h("p", { class: "warn" }, `El PC no da señales desde hace ${silent} min: puede que esté apagado o sin red.`));
   else if (idle != null && idle >= STALL_MIN) items.push(h("p", { class: "warn" }, `Lleva ${idle} min sin hacer nada visible: puede estar atascada. Si la paras, luego puedes reintentarla donde se quedó o con indicaciones.`));
