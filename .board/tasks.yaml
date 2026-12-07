@@ -309,4 +309,4 @@ tasks:
     description: "Acabo de crear una tarea en test en la que no me ha llegado ninguna notificacion de que haya empezado ni nada. Ademas cuando hay acciones que tomar por preguntas, me gustaria tambien que llegara una notificacion"
     status: en_curso
     updated: 2026-12-07
-    agent: cola
+    agent: trabajando
