@@ -378,7 +378,7 @@ tasks:
     subtasks:
       - title: "Probar de punta a punta: tarea en cola con el mini PC apagado, el NAS lo enciende, el agente la hace y se apaga"
         status: en_curso
-        notes: "07/12: el NAS vio la señal y mandó el WoL, pero el mini PC no despertó tras 32 min apagado (sí tras 2-4 min). Probando si depende del tiempo apagado."
+        notes: "07/12: el NAS mandó el WoL pero el mini PC no despertó tras apagarse solo (21:58 → 22:30). Sí despertó en 36 s tras 2 min y tras 30 min apagado, pero apagado a mano con alarma RTC de respaldo. Hipótesis: sin alarma RTC programada la placa no deja lista la tarjeta. Prueba sin alarma lanzada esa noche (apagado automático + WoL del NAS 30 min después); si se confirma: que apagado-inactivo.sh programe siempre una alarma lejana (rtcwake -m no -s 604800) antes de apagar."
       - title: "Comprobar que el agente del mini PC acaba una tarea real (Claude, gh, push y pull request)"
         status: hecho
         notes: "T-004 de test: hecha en menos de 1 min, pull request #6."
