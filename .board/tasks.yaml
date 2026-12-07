@@ -310,3 +310,13 @@ tasks:
     status: en_curso
     updated: 2026-12-07
     agent: trabajando
+    agent_model: sonnet
+    subtasks:
+      - title: "notify: registrar envíos y reintentar si falla"
+        status: pendiente
+      - title: "Prioridad alta en avisos de inicio y de pregunta"
+        status: pendiente
+      - title: "Recordatorio si una pregunta sigue sin respuesta"
+        status: pendiente
+      - title: "Ampliar --probar-aviso y documentar diagnóstico"
+        status: pendiente
