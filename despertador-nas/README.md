@@ -10,6 +10,15 @@ Para volver a encenderlo cuando hay trabajo, sin depender del portátil:
    la API de GitHub, sin token, y si la hora es más nueva que la última vista manda el paquete Wake-on-LAN
    (`ether-wake`). Si el mini PC ya está encendido, lo ignora.
 
+## IPs fijas
+
+El router (usuario de la operadora) no deja reservar IPs, así que cada equipo tiene su IP fija configurada en él mismo,
+fuera del rango que reparte el DHCP del router (192.168.1.128-253), con el router como DNS:
+
+- Mini PC: **192.168.1.20** (netplan, `/etc/netplan/00-installer-config.yaml`; la versión DHCP está en
+  `/root/00-installer-config.yaml.dhcp`). El WoL va por MAC, no depende de la IP.
+- NAS: **192.168.1.21** (Alt-F, `/etc/network/interfaces`, guardado en la flash).
+
 ## Instalación en el NAS
 
 - Archivos en `/mnt/sda2/tablero-despertar/` (disco del NAS): `despertar.sh`, `despertar.conf`, `arranque.sh`.
