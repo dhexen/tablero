@@ -618,11 +618,36 @@ async function putBoardFile(repo, token, text, sha, message) {
       body: JSON.stringify({ message, content: textToB64(text), sha }),
     });
   } catch (_) { throw new Error("No se pudo conectar con GitHub. Revisa tu conexión."); }
-  if (res.ok) return;
+  if (res.ok) {
+    if (/^\s+agent:\s*["']?cola\b/m.test(text)) signalWake();   // hay tareas en cola para el PC: que se despierte
+    return;
+  }
   if (res.status === 409 || res.status === 422) { const e = new Error("El fichero cambió mientras guardaba."); e.conflict = true; throw e; }
   if (res.status === 401) throw new Error("El token no es válido o ha caducado. Crea uno nuevo en Configurar.");
   if (res.status === 403 || res.status === 404) throw new Error("El token no tiene permiso de escritura en este repo. En GitHub, dale «Contents: Read and write» y vuelve a pegarlo en Configurar.");
   throw new Error(`GitHub respondió con el error ${res.status}.`);
+}
+
+/* ---------- despertar el mini PC ----------
+   El tablero no habla con los equipos de casa: al dejar tareas en cola para el PC, además de escribirlas en su repo,
+   apunta la hora en despertar.json de la rama «despertar» del repo del tablero (público). El NAS lo mira cada pocos
+   minutos y, si ha cambiado, enciende el mini PC por Wake-on-LAN; así no necesita credenciales. Solo lleva la hora:
+   nada del repo ni de la tarea, que la rama es pública y hay repos privados. */
+const WAKE_BRANCH = "despertar", WAKE_FILE = "despertar.json";
+async function signalWake() {
+  const home = usageRepo();
+  if (!home || !config.token) return;
+  const now = new Date();
+  const text = JSON.stringify({ ts: Math.floor(now.getTime() / 1000), at: now.toISOString() }, null, 1) + "\n";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const cur = await gh("GET", `${home}/contents/${WAKE_FILE}?ref=${WAKE_BRANCH}`);
+      const r = await gh("PUT", `${home}/contents/${WAKE_FILE}`, { message: "Tablero: hay tareas en cola para el PC",
+        content: textToB64(text), branch: WAKE_BRANCH, ...(cur.ok && cur.data.sha ? { sha: cur.data.sha } : {}) });
+      if (r.ok) return;
+      if (r.status !== 409 && r.status !== 422) { console.warn("No he podido avisar al despertador del mini PC:", r.status); return; }
+    } catch (e) { console.warn("No he podido avisar al despertador del mini PC:", e); return; }
+  }
 }
 
 /* ---------- adjuntos ----------

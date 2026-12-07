@@ -1,0 +1,26 @@
+# Despertador del mini PC en el NAS
+
+El mini PC del agente se apaga solo cuando no tiene tareas (lo hace su kit, en `dhexen/test`, carpeta `minipc/`).
+Para volver a encenderlo cuando hay trabajo, sin depender del portátil:
+
+1. El tablero (`index.html`, `signalWake`), al guardar un `tasks.yaml` con alguna tarea `agent: cola`, escribe la hora
+   en `despertar.json` de la rama `despertar` de este repo. Es una rama aparte porque el agente reescribe `uso`
+   entera. Solo lleva la hora (`ts`, segundos desde 1970): la rama es pública y hay repos privados.
+2. El NAS (D-Link DNS-320L con [Alt-F](https://sourceforge.net/projects/alt-f/) 1.0) lee ese archivo cada 3 min con
+   la API de GitHub, sin token, y si la hora es más nueva que la última vista manda el paquete Wake-on-LAN
+   (`ether-wake`). Si el mini PC ya está encendido, lo ignora.
+
+## Instalación en el NAS
+
+- Archivos en `/mnt/sda2/tablero-despertar/` (disco del NAS): `despertar.sh`, `despertar.conf`, `arranque.sh`.
+- `/etc/misc.conf` tiene `USER_SCRIPT="/mnt/sda2/tablero-despertar/arranque.sh"` (guardado en la flash con
+  `/usr/sbin/loadsave_settings -sf`). Al arrancar copia los scripts a `/tmp` (para no despertar los discos) y añade la
+  línea de cron.
+- Ver cómo va: `ssh root@<NAS>` y `/mnt/sda2/tablero-despertar/arranque.sh status` (registro en `/tmp/despertar.log`,
+  última lectura en `/tmp/despertar.ultimo`).
+- La contraseña de root/web de Alt-F está en el portátil, en `~/.config/minipc/nas-clave`.
+- El router anuncia como primer DNS una IP que no responde; el script pone el router (`DNS` en `despertar.conf`)
+  delante en `/etc/resolv.conf`.
+
+Para actualizar: copia los archivos de esta carpeta a `/mnt/sda2/tablero-despertar/` (sin `\r`) y ejecuta
+`arranque.sh start`.
