@@ -328,7 +328,7 @@ tasks:
     title: "Mejoras en el feedback de las tareas"
     description: "Podría ser que cada minuto o algo asi se pueden refrescar las tareas en curso y poner en una caja de texto lo que va haciendo la IA? Me gustaría tener un update cada minuto de la tarea para ver que esta haciendo la ia para descartar cuelgues o problemas"
     why: "Hay tareas que duran minutos y no sabes si ha dado algun error o esta descargando algo"
-    status: hecho
+    status: revision
     updated: 2026-12-07
     agent: hecho
     agent_model: sonnet
