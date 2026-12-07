@@ -331,3 +331,13 @@ tasks:
     status: en_curso
     updated: 2026-12-07
     agent: trabajando
+    agent_model: sonnet
+    subtasks:
+      - title: "Agente: registrar resultados y errores de herramientas"
+        status: pendiente
+      - title: "Agente: historial más largo y latido cada minuto"
+        status: pendiente
+      - title: "Tablero: caja de log desplazable con errores y hora de actualización"
+        status: pendiente
+      - title: "Probar agente y tablero"
+        status: pendiente
