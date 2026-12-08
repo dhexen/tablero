@@ -451,3 +451,18 @@ tasks:
         status: hecho
       - title: "Probar con una tarea real en el mini PC"
         status: pendiente
+  - id: T-023
+    title: "Que el PC trabaje igual que una sesión de VS Code"
+    description: "El agente del PC manda a Claude la petición casi tal cual, con un envoltorio mínimo (trabaja sin supervisión, cómo preguntar por el tablero, no hacer push ni tocar tasks.yaml, terminar con la respuesta final), sin fase de análisis, sin tramos ni modelos por subtarea y sin formato de informe impuesto. Claude trabaja con el CLAUDE.md, las skills y los hooks del proyecto como en VS Code, con Opus por defecto o el modelo fijado en el tablero. Además, igualar la configuración de usuario del mini PC con la del PC Windows."
+    why: "El usuario quiere que una tarea del tablero dé el mismo resultado que escribirla en VS Code dentro del proyecto. El proceso propio del agente (análisis forzado, tramos de T-022, formato fijo) lo alejaba de eso; la configuración de cada proyecto ya se carga sola."
+    status: en_curso
+    updated: 2026-12-08
+    subtasks:
+      - title: "Envoltorio mínimo y una sola sesión, sin fase de análisis"
+        status: en_curso
+      - title: "Quitar tramos, replanificación, revisión exigida y modelo por subtarea (T-022)"
+        status: pendiente
+      - title: "Actualizar README, CLAUDE.md y tablero"
+        status: pendiente
+      - title: "Igualar skills, plugins y ajustes de usuario del mini PC con los del PC Windows"
+        status: pendiente
