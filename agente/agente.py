@@ -564,7 +564,7 @@ def unfinished(r, data, d):
     if r.get("stopped") or clean_questions(data.get("preguntas")):
         return None
     text = str(r.get("text") or "")
-    if re.search(r"usage limit|rate.?limit|hit your limit|límite de uso|credit balance", text, re.I):
+    if re.search(r"usage limit|rate.?limit|hit your (\S+ )?limit|out of usage credits|límite de uso|credit balance", text, re.I):
         return None
     if not r.get("ok"):
         return "terminó con un error: " + " ".join(text.split())[-600:]
@@ -1233,6 +1233,13 @@ def run_claude(cfg, d, prompt, session=None, model=None):
     if limits:
         publish_usage(cfg, limits)
     text = str(data.get("result") or "").strip()
+    errors = " ".join(str(x) for x in (data.get("errors") or []) if x).strip()
+    if not text and (errors or data.get("startup_failure_reason")):   # p. ej. --resume de una sesión que ya no está
+        lost = data.get("startup_failure_reason") == "resume_target_not_found" or "no conversation found" in errors.lower()
+        return {"ok": False, "lost_session": lost, "session": data.get("session_id") or session,
+                "text": errors or f"Claude no pudo arrancar ({data.get('startup_failure_reason')}).",
+                "cost": float(data.get("total_cost_usd") or 0), "tokens": tokens, "out": out, "cache": cache,
+                "limits": limits}
     if text.rstrip(".").lower() in ("", "no response requested"):   # sin informe: no se da por acabada
         return {"ok": False, "text": "Claude terminó sin dejar informe: puede que se cortara a mitad. Reintenta donde "
                 "se quedó para que siga.", "session": data.get("session_id") or session,
@@ -1707,7 +1714,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             else:
                 prompt = ANSWERED.format(tid=tid, block=current_block(d, default, tid)) + IMPLEMENT + attach
         r = run_claude(cfg, d, prompt, session=session, model=model)
-        if not r["ok"] and session and "conversation" in r["text"].lower():
+        if not r["ok"] and session and (r.get("lost_session") or "no conversation found" in r["text"].lower()):
             add_usage(use, r)
             log(f"{repo} {tid}: no puedo retomar la sesión de Claude; empiezo una nueva con todo el contexto")
             r = run_claude(cfg, d, RULES.format(block=current_block(d, default, tid), **fmt) + "\n\n"
