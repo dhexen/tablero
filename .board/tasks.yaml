@@ -403,7 +403,7 @@ tasks:
     why: "La misma petición (T-005 de test, micro cortes de red) dio en VS Code un resultado mucho mejor y mejor presentado que en el tablero: el análisis iba con Sonnet, el ejemplo del JSON empujaba a elegir Sonnet, el molde de PR no encaja con tareas de diagnóstico y la conversación se veía con el Markdown en bruto."
     status: en_curso
     updated: 2026-12-08
-    agent: cola
+    agent: trabajando
     subtasks:
       - title: "Opus por defecto en análisis e implementación; baja de modelo solo si Opus lo decide"
         status: pendiente
