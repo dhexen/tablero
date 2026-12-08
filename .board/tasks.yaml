@@ -405,7 +405,7 @@ tasks:
     title: "Que las tareas del PC salgan como en VS Code"
     description: "El agente del PC trabaja con Opus por defecto (y baja a Sonnet o Haiku solo si Opus ve que la tarea es mecánica o la hace bien uno más barato), razona sobre el caso antes de planificar las tareas de diagnóstico o consulta, escribe el informe pensando en lo que tiene que hacer el usuario y el tablero enseña la conversación con formato."
     why: "La misma petición (T-005 de test, micro cortes de red) dio en VS Code un resultado mucho mejor y mejor presentado que en el tablero: el análisis iba con Sonnet, el ejemplo del JSON empujaba a elegir Sonnet, el molde de PR no encaja con tareas de diagnóstico y la conversación se veía con el Markdown en bruto."
-    status: revision
+    status: hecho
     updated: 2026-12-08
     agent: hecho
     agent_model: sonnet
