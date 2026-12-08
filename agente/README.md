@@ -23,10 +23,10 @@ Para que Claude trabaje sin supervisión necesita un token de larga duración: e
 
 ## Modelos
 
-Para no gastar tokens de más, cada fase usa el modelo justo:
+Se trabaja con Opus por defecto, para que el resultado sea como en una sesión de VS Code, y solo se baja de modelo cuando Opus ve que no hace falta:
 
-- **Análisis**: siempre con `models.plan` (Opus por defecto, como en VS Code). Además del plan, propone con qué modelo implementar: Opus por defecto; baja a Sonnet (trabajo acotado y claro) o a Haiku (cambios mecánicos) solo si está seguro de que lo hace igual de bien. En tareas de diagnóstico o consulta razona primero sobre el caso y de ahí salen las subtareas.
-- **Implementación**: con el modelo propuesto, que queda anotado en la tarea (`agent_model`) y se ve en la tarjeta. Si en la ficha del tablero eliges un modelo a mano (campo `model`), ese manda. Si el propuesto no está en `models.allowed`, usa `models.default`.
+- **Análisis**: siempre con `models.plan` (Opus por defecto). Si la tarea es de diagnóstico o consejo, razona antes sobre los síntomas e hipótesis. Además del plan, decide con qué modelo implementar: Opus salvo que vea claro que uno más barato lo hará igual de bien (Haiku para cambios pequeños y mecánicos, Sonnet cuando el plan lo deja todo decidido y solo queda ejecutarlo).
+- **Implementación**: con el modelo propuesto, que queda anotado en la tarea (`agent_model`) y se ve en la tarjeta. Si en la ficha del tablero eliges un modelo a mano (campo `model`), ese manda. Si el propuesto no está en `models.allowed`, usa `models.default` (Opus). Un `config.json` con `"plan": "sonnet", "default": "sonnet"` (lo que traía el ejemplo antes) se toma como no elegido y usa Opus; para quedarte de verdad con Sonnet, pon otra combinación o fija el modelo en cada tarea desde el tablero.
 - Se le pide que use subagentes con Haiku para buscar y explorar.
 - El informe de la tarea dice qué modelo se usó y cuánto costó.
 - Al arrancar, el agente deja una pauta de modelos en el `CLAUDE.md` de la rama por defecto de cada repo, entre marcas `<!-- modelos: … -->`, para que también la sigan las sesiones que abres a mano. Si cambia la pauta en `agente.py`, se actualiza sola; lo que hay fuera de las marcas no lo toca. Para desactivarlo: `"model_guide": false`.

@@ -54,9 +54,9 @@ DEFAULTS = {
     # Carpetas locales (no están en GitHub) que algún repo usa con una ruta relativa como «../rpg-books»:
     # {"rpg-books": "~/Documentos/proyecto/rol/rpg-books"} crea ese enlace junto a las copias del agente.
     "links": {},
-    # Modelo de Claude en cada fase: el análisis y la implementación van con Opus (como en VS Code); el análisis
-    # puede bajar la implementación a «sonnet» o «haiku» («modelo» en su JSON) solo si la tarea es mecánica o la
-    # hace bien uno más barato. Un campo `model` en la tarea, puesto desde el tablero, manda sobre eso.
+    # Modelo de Claude en cada fase: el análisis va con Opus, que decide con cuál implementar («modelo» en su JSON):
+    # Opus salvo que vea que la tarea es mecánica o que la hace igual de bien uno más barato. Un campo `model` en la
+    # tarea, puesto desde el tablero, manda sobre eso.
     "models": {"plan": "opus", "default": "opus", "allowed": ["haiku", "sonnet", "opus"]},
     "model_guide": True,         # mantiene la pauta de modelos en el CLAUDE.md de cada repo (rama por defecto)
     # Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente). No hay lista de órdenes bloqueadas:
@@ -105,7 +105,11 @@ def load_config():
     except FileNotFoundError:
         sys.exit(f"No existe {CONFIG_PATH}. Ejecuta install.sh o copia config.ejemplo.json ahí.")
     cfg["workdir"] = os.path.expanduser(cfg["workdir"])
-    cfg["models"] = {**DEFAULTS["models"], **(cfg.get("models") or {})}
+    mine = cfg.get("models") or {}
+    if str(mine.get("plan", "")).lower() == "sonnet" and str(mine.get("default", "")).lower() == "sonnet":
+        # Lo que traía config.ejemplo.json antes de pasar a Opus por defecto: se toma como «sin elegir».
+        mine = {k: v for k, v in mine.items() if k not in ("plan", "default")}
+    cfg["models"] = {**DEFAULTS["models"], **mine}
     cfg["repos"] = list(cfg["repos"])
     for r in load_discovered():
         if r not in cfg["repos"] and r not in (cfg.get("ignore_repos") or []):
@@ -535,25 +539,27 @@ PLAN = RULES + """
 
 FASE 1 · ANÁLISIS. Todavía no cambies ningún archivo.
 Lee la tarea y el código que haga falta y decide cómo abordarla:
-- Si la tarea es de diagnóstico, consulta o investigación (averiguar la causa de algo, medir, comparar opciones,
-  revisar el estado de un sistema), antes de planificar razona sobre el caso como lo harías en una conversación:
-  qué se sabe, qué hipótesis hay y qué haría falta comprobar para descartarlas (datos, registros, órdenes, fuentes).
-  Mira lo que puedas ya (solo lectura) y escribe ese razonamiento en el mensaje. Las subtareas salen de ahí: cada
-  una es una comprobación o un paso concreto, no un genérico «investigar».
+- Si la tarea es de diagnóstico, investigación o consejo (algo falla y no se sabe por qué, «qué me recomiendas»,
+  «ayúdame a entender…»), antes del plan razona sobre el caso concreto como lo harías en una conversación: qué
+  dicen los síntomas que da (fíjate en los detalles: qué falla y qué no, cuándo), qué hipótesis explican eso,
+  ordenadas por probabilidad, y qué prueba confirmaría o descartaría cada una. El plan y lo que construyas deben
+  salir de esas hipótesis, no ser una solución genérica. Piensa también en cómo lo va a usar la persona (qué
+  tiene que hacer ella, en qué equipo, durante cuánto tiempo, qué te tiene que devolver) y que el resultado se
+  lo ponga fácil.
 - Si tiene varios pasos, divídela en subtareas (entre 2 y 7, títulos cortos de una línea). Si es sencilla, no hace
   falta. Si la tarea ya tiene subtareas, consérvalas (mismos títulos y estado) y añade solo las que falten.
 - Pregunta SOLO si hay una decisión que cambia de verdad el resultado y que no puedes deducir del código ni de la
   tarea. Cada pregunta con 2-4 opciones concretas. Si puedes decidir tú de forma razonable, decide y no preguntes.
 
-- Elige el modelo con el que se implementará. Por defecto "opus". Baja solo si estás seguro de que la tarea es
-  mecánica o la hace igual de bien uno más barato: "haiku" para cambios pequeños y mecánicos (textos,
-  configuración, renombrar, un arreglo de pocas líneas); "sonnet" para trabajo acotado y claro (una función o un
-  bug concreto, tests, documentación). Ante la duda, "opus": diagnóstico, diseño, bugs difíciles, refactors,
-  seguridad y cambios delicados o en muchos archivos van siempre con Opus.
+- Elige el modelo con el que se implementará. Por defecto "opus" (tú). Baja a uno más barato solo si, tras
+  analizarla, ves claro que lo hará igual de bien: "haiku" para cambios pequeños y mecánicos (textos,
+  configuración, renombrar, un arreglo de pocas líneas); "sonnet" si el plan deja todo decidido y lo que queda es
+  ejecutarlo sin criterio propio (un cambio acotado y bien entendido, tests o documentación de algo ya hecho).
+  Si hay que pensar el problema, diagnosticar, diseñar o decidir sobre la marcha, "opus".
 
 Explica el plan en pocas líneas y termina el mensaje con este bloque (listas vacías si no hay):
 ```json
-{{"modelo": "opus", "subtareas": [{{"title": "…", "status": "pendiente"}}], "preguntas": [{{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}}]}}
+{{"modelo": "opus | sonnet | haiku", "subtareas": [{{"title": "…", "status": "pendiente"}}], "preguntas": [{{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}}]}}
 ```"""
 
 IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el plan.
@@ -592,16 +598,15 @@ IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el
   ```chart con JSON: {"type": "bar" o "line", "title": "…", "unit": "…", "data": [{"label": "…", "value": 1}]}
   (para varias series: "series": [{"name": "…", "data": [{"label": "…", "value": 1}]}]). Solo si aporta; texto o
   tabla si basta.
-  Escríbelo para quien lo lee, no como un parte de lo que hiciste: empieza por lo que necesita saber o hacer (la
-  conclusión, la causa encontrada, la recomendación, lo que tiene que decidir o probar) y deja el cómo para
-  después. Una primera frase con el estado («Terminado. …») y después secciones, cada una en una línea
-  `**Título**` seguida de su contenido (viñetas `- …`, tablas, código). Los títulos los eliges tú según la tarea:
-  en una de código sirven «Qué cambia», «Cómo comprobarlo» o «Qué revisar»; en un diagnóstico o una consulta,
-  «Qué ocurre», «Qué he medido», «Qué puedes hacer tú», «Opciones». No uses un molde fijo ni secciones vacías,
-  y no copies la plantilla de un pull request de código si la tarea no es de código. Las que más le sirven al
-  usuario, primero. Si la tarea no cambia código, dilo y entrega la respuesta, no un resumen de commits.
-  El JSON de abajo es solo para el agente (el tablero y el pull request no lo muestran): no lo menciones ni lo
-  repitas en el texto. Termina con el estado de las subtareas (mismos títulos que en el plan) y lo aprendido:
+  Escríbelo para mí, que no he visto cómo trabajabas, no para quien revisa el código: empieza por lo que me sirve.
+  Formato (el tablero enseña cada título `## …` como una sección plegable): una primera frase con el estado
+  («Terminado. …») y lo esencial en una o dos frases más; después secciones con títulos `## …` que encajen con
+  lo que has hecho, en el orden en que me sirven. Si tengo que hacer algo yo (lanzar un script, probar algo,
+  devolverte datos), lo primero es una sección que me lo explique paso a paso con las órdenes exactas
+  (p. ej. «## Cómo usarlo», «## Durante la prueba», «## Qué me tienes que mandar»). Después, según aplique, qué
+  has hecho y por qué, qué has descubierto o sospechas, qué has comprobado, decisiones y qué queda o qué revisar.
+  No metas secciones vacías ni de relleno. Termínalo con este bloque JSON (el tablero lo quita del informe; no lo
+  menciones): el estado de las subtareas (mismos títulos que en el plan) y lo aprendido:
   ```json
   {"subtareas": [{"title": "…", "status": "hecho"}],
    "tareas_nuevas": [{"title": "…", "description": "…", "why": "…"}],
