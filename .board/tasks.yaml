@@ -406,7 +406,7 @@ tasks:
     why: "La misma petición (T-005 de test, micro cortes de red) dio en VS Code un resultado mucho mejor y mejor presentado que en el tablero: el análisis iba con Sonnet, el ejemplo del JSON empujaba a elegir Sonnet, el molde de PR no encaja con tareas de diagnóstico y la conversación se veía con el Markdown en bruto."
     status: en_curso
     updated: 2026-12-08
-    agent: cola
+    agent: trabajando
     agent_model: sonnet
     notes: "08/12: hay dos versiones. La de la sesión de VS Code está ya en main (commit «T-020: el PC trabaja con Opus por defecto…»); la del PC está en el pull request #19, que hará conflicto con main. Revisar main y cerrar el #19 si no aporta nada."
     pr: "https://github.com/dhexen/tablero/pull/19"
