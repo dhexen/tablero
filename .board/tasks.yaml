@@ -394,9 +394,10 @@ tasks:
       - title: "NAS: desactivar telnet y dejar solo SSH"
         status: hecho
       - title: "Decidir: qué hacer con el DNS 192.168.1.145 que anuncia el router y no responde"
-        status: pendiente
+        status: hecho
         notes: "El usuario 1234 no puede cambiar el DHCP del router. Opciones: pedir el usuario de administrador a la operadora, o dejarlo (el mini PC y el NAS ya usan el router como DNS)."
         options: ["Pedir el usuario de administrador a la operadora y quitarlo", "Dejarlo así"]
+        answer: "Dejarlo así"
       - title: "Vigilar encendidos sin motivo del mini PC"
         status: pendiente
         notes: "El 08/12 a la 01:00 se encendió sin WoL del NAS ni alarma conocida (se volvió a apagar solo a los 18 min). Si se repite, mirar la BIOS (encendido por RTC, por PCIe/USB) y el registro del arranque."
