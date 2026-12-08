@@ -372,8 +372,8 @@ tasks:
     title: "Rematar el paso del agente al mini PC"
     description: "El agente ya funciona en el mini PC (192.168.1.20), que se apaga solo sin trabajo y lo enciende el NAS (192.168.1.21, Alt-F) por Wake-on-LAN cuando el tablero escribe la señal de la rama despertar. Falta probarlo de punta a punta con una tarea real y dejar recogidos los cabos sueltos."
     why: "Que el portátil se pueda apagar y guardar y las tareas del tablero las haga el mini PC sin depender de él."
-    status: en_curso
-    updated: 2026-12-07
+    status: revision
+    updated: 2026-12-08
     notes: "Hecho el 07/12: agente pasado al mini PC, apagado automático visto, WoL desde el NAS probado (35 s), señal del tablero funcionando (el NAS vio una a las 21:28), IPs fijas en ambos (el router de la operadora no deja reservas). Credenciales en el portátil, ~/.config/minipc/ (clave, nas-clave) y ~/.ssh/id_ed25519_minipc."
     subtasks:
       - title: "Probar de punta a punta: tarea en cola con el mini PC apagado, el NAS lo enciende, el agente la hace y se apaga"
