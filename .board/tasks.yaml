@@ -428,7 +428,7 @@ tasks:
     title: "Despertar el mini PC cuando la cola no la escribe el tablero"
     description: "Si una sesión de Claude (o git a mano) pone una tarea en cola para el PC y hace push, el tablero no escribe despertar.json y el NAS no enciende el mini PC: la tarea espera hasta que algo lo despierte. Solución elegida: un script que escribe la señal con git y una regla en el bloque del CLAUDE.md que el agente mantiene en cada repo, para que las sesiones lo lancen al encolar."
     why: "El usuario vio tareas movidas por un agente sin la etiqueta «en cola para el PC» y se preguntó si el WoL dependía de cómo se mueve la tarea: sí depende, solo el tablero web avisa al despertador."
-    status: revision
+    status: hecho
     updated: 2026-12-08
     notes: "Probado el 08/12 desde el PC Windows: la señal llegó a la rama despertar (el primer intento chocó con otro aviso simultáneo y el reintento lo arregló). La regla llega al CLAUDE.md de los demás repos cuando el agente del mini PC se actualice y arranque; en tablero ya está."
   - id: T-022
