@@ -6,6 +6,9 @@ Para volver a encenderlo cuando hay trabajo, sin depender del portátil:
 1. El tablero (`index.html`, `signalWake`), al guardar un `tasks.yaml` con alguna tarea `agent: cola`, escribe la hora
    en `despertar.json` de la rama `despertar` de este repo. Es una rama aparte porque el agente reescribe `uso`
    entera. Solo lleva la hora (`ts`, segundos desde 1970): la rama es pública y hay repos privados.
+   Si la cola la escribe otra cosa (una sesión de Claude, un `git push` a mano), `python3 despertador-nas/despertar.py`
+   escribe la misma señal con git y tus credenciales (sin token aparte). El agente pone esa regla en el CLAUDE.md de
+   cada repo, en el bloque que mantiene entre marcas `<!-- modelos: … -->`.
 2. El NAS (D-Link DNS-320L con [Alt-F](https://sourceforge.net/projects/alt-f/) 1.0) lee ese archivo cada 3 min con
    la API de GitHub, sin token, y si la hora es más nueva que la última vista manda el paquete Wake-on-LAN
    (`ether-wake`). Si el mini PC ya está encendido, lo ignora.
