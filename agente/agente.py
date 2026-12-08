@@ -759,7 +759,26 @@ def sync_progress(d, default, tid):
 def current_block(d, default, tid):
     git(d, "fetch", "-q", "origin")
     lines, blk = task_in(read_board(d, default) or "", tid)
-    return "\n".join(l[blk["F"] - 2:] for l in lines[blk["start"]:blk["end"]])
+    return for_claude("\n".join(l[blk["F"] - 2:] for l in lines[blk["start"]:blk["end"]]))
+
+
+# Campos de la tarea que son del tablero y del agente, no de la petición: Claude no los ve (como en VS Code, donde
+# solo le llega lo que pides). Los informes anteriores (agent_notes) ya están en su conversación si la retoma.
+INTERNAL_FIELDS = ("agent", "agent_notes", "agent_session", "agent_branch", "agent_cost", "agent_tokens", "agent_model",
+                   "agent_stop", "agent_request", "pr", "model", "updated", "status")
+
+
+def for_claude(block):
+    """La tarea (texto YAML sin sangría, «- id:» en la columna 0) sin los campos internos ni sus líneas de
+    continuación."""
+    out, skip = [], False
+    for line in block.split("\n"):
+        m = re.match(r"^(?:- |  )(\w+):", line)
+        if m and (line.startswith("- ") or len(line) - len(line.lstrip(" ")) == 2):
+            skip = m.group(1) in INTERNAL_FIELDS
+        if not skip:
+            out.append(line)
+    return "\n".join(out)
 
 
 def extract_json(text):
@@ -1677,7 +1696,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         if not resuming:   # como escribir la tarea en VS Code: una sesión, sin fases
             model = manual or pick_model(cfg, cfg["models"]["default"])
             log(f"{repo} {tid}: empiezo con {model or 'el modelo por defecto'}" + (" (fijado a mano)" if manual else ""))
-            prompt = RULES.format(block=block_text, **fmt) + "\n\n" + IMPLEMENT + attach
+            prompt = RULES.format(block=for_claude(block_text), **fmt) + "\n\n" + IMPLEMENT + attach
         else:
             model = manual or pick_model(cfg, fields.get("agent_model"), cfg["models"]["default"])
             if request and session:

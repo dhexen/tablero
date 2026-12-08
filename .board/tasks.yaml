@@ -468,5 +468,8 @@ tasks:
       - title: "Igualar skills, plugins y ajustes de usuario del mini PC con los del PC Windows"
         status: pendiente
         notes: "En el PC Windows apenas hay configuración de usuario: sin settings.json, una skill local (reverse-engineer-anything, de la herramienta REA, no hace falta) y skills y plugins sincronizados con la cuenta. Con el mini PC encendido: mirar ls ~/.claude/skills/synced ~/.claude/plugins/synced para ver si la sincronización le llega con el token de claude setup-token."
+      - title: "Claude solo ve la petición: sin agent_notes, costes ni otros campos internos de la tarea"
+        status: hecho
       - title: "Probar con una tarea real en el mini PC"
-        status: pendiente
+        status: en_curso
+        notes: "08/12: T-005 de test relanzada desde cero con la petición completa (vigilante de red 24/7 una semana)."
