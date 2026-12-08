@@ -592,10 +592,16 @@ IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el
   ```chart con JSON: {"type": "bar" o "line", "title": "…", "unit": "…", "data": [{"label": "…", "value": 1}]}
   (para varias series: "series": [{"name": "…", "data": [{"label": "…", "value": 1}]}]). Solo si aporta; texto o
   tabla si basta.
-  Formato (el tablero lo enseña como secciones plegables): una primera frase con el estado («Terminado. …»), y
-  después secciones, cada una en una línea `**Hecho**`, `**Comprobado**`, `**Decisiones**`, `**Próximos pasos**`,
-  `**Qué revisar**` seguida de su contenido (viñetas `- …`, tablas, código). Omite las que no apliquen. Termínalo
-  con el estado de las subtareas (mismos títulos que en el plan) y lo aprendido:
+  Escríbelo para quien lo lee, no como un parte de lo que hiciste: empieza por lo que necesita saber o hacer (la
+  conclusión, la causa encontrada, la recomendación, lo que tiene que decidir o probar) y deja el cómo para
+  después. Una primera frase con el estado («Terminado. …») y después secciones, cada una en una línea
+  `**Título**` seguida de su contenido (viñetas `- …`, tablas, código). Los títulos los eliges tú según la tarea:
+  en una de código sirven «Qué cambia», «Cómo comprobarlo» o «Qué revisar»; en un diagnóstico o una consulta,
+  «Qué ocurre», «Qué he medido», «Qué puedes hacer tú», «Opciones». No uses un molde fijo ni secciones vacías,
+  y no copies la plantilla de un pull request de código si la tarea no es de código. Las que más le sirven al
+  usuario, primero. Si la tarea no cambia código, dilo y entrega la respuesta, no un resumen de commits.
+  El JSON de abajo es solo para el agente (el tablero y el pull request no lo muestran): no lo menciones ni lo
+  repitas en el texto. Termina con el estado de las subtareas (mismos títulos que en el plan) y lo aprendido:
   ```json
   {"subtareas": [{"title": "…", "status": "hecho"}],
    "tareas_nuevas": [{"title": "…", "description": "…", "why": "…"}],
