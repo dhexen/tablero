@@ -62,6 +62,7 @@ a{color:var(--accent)}
 .live .conv{margin:4px 0 10px;padding:8px 10px;max-height:480px;overflow:auto;border:1px solid var(--line);border-radius:7px;background:var(--sunken);font-size:13px}
 .live .conv .e{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .live .conv .e .t{color:var(--muted);font-size:11px;margin-right:6px}
+.sub-model{margin-left:6px;padding:0 6px;border:1px solid var(--line);border-radius:9px;font-size:11px;color:var(--muted);white-space:nowrap}
 .live .conv .claude{color:var(--ink)}.live .conv .e.md{white-space:normal}.live .conv .e.md>.t{display:block;margin-bottom:2px}.live .conv .e.md>p:first-of-type{margin-top:0}.live .conv .md-code pre,.live .conv .md th{background:var(--surface)}
 .live .conv .accion{color:var(--muted);font:12px/1.4 ui-monospace,Menlo,Consolas,monospace}
 .live .conv .agente{color:var(--muted);font-style:italic;max-height:5.5em;overflow:hidden}
@@ -1110,7 +1111,8 @@ function parseSubtasks(list) {
     if (s.title == null) return null;
     const status = s.done === true ? "hecho" : (normStatus(s.status) || "pendiente");
     return { title: String(s.title), status, notes: s.notes != null ? String(s.notes) : "", decision: s.decision === true || /^decidir\b/i.test(String(s.title)),
-      options: Array.isArray(s.options) ? s.options.map(String) : [], answer: s.answer != null ? String(s.answer) : "" };
+      options: Array.isArray(s.options) ? s.options.map(String) : [], answer: s.answer != null ? String(s.answer) : "",
+      model: s.model != null ? fold(s.model) : "" };
   }).filter(Boolean);
 }
 /* Coste aproximado que el PC ha gastado en la tarea (suma de todas sus ejecuciones). Las tareas de antes de
@@ -1603,7 +1605,7 @@ function subtaskList(subs) {
   const said = { hecho: "hecha", en_curso: "en curso", revision: "en revisión", pendiente: "pendiente" };
   return h("ul", null, subs.map((s) => h("li", { class: `sub-${s.status}${s.decision ? " decision" : ""}` },
     h("span", { class: "mk", role: "img", "aria-label": said[s.status] || s.status }, mark[s.status] || "○"),
-    h("span", null, s.title, s.answer ? h("small", { class: "answer" }, `Elegido: ${s.answer}`) : null, s.notes ? h("small", null, s.notes) : null))));
+    h("span", null, s.title, s.model ? h("span", { class: "sub-model", title: "Modelo con el que la hace el PC" }, modelLabel(s.model)) : null, s.answer ? h("small", { class: "answer" }, `Elegido: ${s.answer}`) : null, s.notes ? h("small", null, s.notes) : null))));
 }
 
 /* ---------- Ficha de la tarea ---------- */
