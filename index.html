@@ -62,7 +62,7 @@ a{color:var(--accent)}
 .live .conv{margin:4px 0 10px;padding:8px 10px;max-height:480px;overflow:auto;border:1px solid var(--line);border-radius:7px;background:var(--sunken);font-size:13px}
 .live .conv .e{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .live .conv .e .t{color:var(--muted);font-size:11px;margin-right:6px}
-.live .conv .claude{color:var(--ink)}
+.live .conv .claude{color:var(--ink)}.live .conv .e.md{white-space:normal}.live .conv .e.md>.t{display:block;margin-bottom:2px}.live .conv .e.md>p:first-of-type{margin-top:0}.live .conv .md-code pre,.live .conv .md th{background:var(--surface)}
 .live .conv .accion{color:var(--muted);font:12px/1.4 ui-monospace,Menlo,Consolas,monospace}
 .live .conv .agente{color:var(--muted);font-style:italic;max-height:5.5em;overflow:hidden}
 .live .conv .error{color:#d33;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace}
@@ -1815,6 +1815,14 @@ async function loadConv(key, file) {
 function refreshOpenConvs() {
   for (const [key, c] of Object.entries(convState)) if (c.open && c.file) loadConv(key, c.file);
 }
+/* Mensaje de Claude en la conversación, sin los bloques JSON que son para el agente (plan, subtareas, preguntas…). */
+const CONV_JSON_KEYS = ["modelo", "subtareas", "preguntas", "tareas_nuevas", "aprendizajes", "obsoletas"];
+function convText(s) {
+  return String(s || "").replace(/```json\s*([\s\S]*?)(```|$)/g, (all, body) => {
+    try { const d = JSON.parse(body); return d && typeof d === "object" && CONV_JSON_KEYS.some((k) => k in d) ? "" : all; }
+    catch (_) { return /"(subtareas|preguntas|modelo)"/.test(body) ? "" : all; }
+  }).trim();
+}
 function convBlock(t, l, box) {
   const key = `${t.repo}:${t.id}`;
   if (!l || !l.conversacion) return [h("p", { class: "beat" }, "La conversación completa estará disponible cuando el PC tenga la versión nueva del agente (se actualiza al acabar las tareas en marcha).")];
@@ -1829,8 +1837,11 @@ function convBlock(t, l, box) {
   if (c.err) out.push(h("p", { class: "warn" }, c.err));
   if (!c.data) { out.push(h("p", { class: "missing" }, "Cargando…")); return out; }
   const label = { claude: "", accion: "▸ ", agente: "Agente: ", error: "" };
-  const list = h("div", { class: "conv" }, (c.data.entradas || []).map((e) =>
-    h("div", { class: `e ${e.k}` }, h("span", { class: "t" }, e.h || ""), (label[e.k] || "") + e.s)));
+  const list = h("div", { class: "conv" }, (c.data.entradas || []).map((e) => {
+    if (e.k !== "claude") return h("div", { class: `e ${e.k}` }, h("span", { class: "t" }, e.h || ""), (label[e.k] || "") + e.s);
+    const txt = convText(e.s);
+    return txt ? h("div", { class: "e claude md" }, h("span", { class: "t" }, e.h || ""), mdBlocks(txt.split("\n"))) : null;
+  }));
   const prev = box.querySelector(".conv");
   const atEnd = !prev || prev.scrollHeight - prev.scrollTop - prev.clientHeight < 24;
   requestAnimationFrame(() => { if (atEnd) list.scrollTop = list.scrollHeight; else if (prev) list.scrollTop = prev.scrollTop; });

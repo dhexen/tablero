@@ -54,9 +54,10 @@ DEFAULTS = {
     # Carpetas locales (no están en GitHub) que algún repo usa con una ruta relativa como «../rpg-books»:
     # {"rpg-books": "~/Documentos/proyecto/rol/rpg-books"} crea ese enlace junto a las copias del agente.
     "links": {},
-    # Modelo de Claude en cada fase, para no gastar de más: el análisis va con uno barato y propone con cuál
-    # implementar («modelo» en su JSON); un campo `model` en la tarea, puesto desde el tablero, manda sobre eso.
-    "models": {"plan": "sonnet", "default": "sonnet", "allowed": ["haiku", "sonnet", "opus"]},
+    # Modelo de Claude en cada fase: el análisis va con Opus, que decide con cuál implementar («modelo» en su JSON):
+    # Opus salvo que vea que la tarea es mecánica o que la hace igual de bien uno más barato. Un campo `model` en la
+    # tarea, puesto desde el tablero, manda sobre eso.
+    "models": {"plan": "opus", "default": "opus", "allowed": ["haiku", "sonnet", "opus"]},
     "model_guide": True,         # mantiene la pauta de modelos en el CLAUDE.md de cada repo (rama por defecto)
     # Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente). No hay lista de órdenes bloqueadas:
     # Claude puede hacer lo mismo que en VS Code. "claude_github": true le da además tus credenciales de GitHub.
@@ -104,7 +105,11 @@ def load_config():
     except FileNotFoundError:
         sys.exit(f"No existe {CONFIG_PATH}. Ejecuta install.sh o copia config.ejemplo.json ahí.")
     cfg["workdir"] = os.path.expanduser(cfg["workdir"])
-    cfg["models"] = {**DEFAULTS["models"], **(cfg.get("models") or {})}
+    mine = cfg.get("models") or {}
+    if str(mine.get("plan", "")).lower() == "sonnet" and str(mine.get("default", "")).lower() == "sonnet":
+        # Lo que traía config.ejemplo.json antes de pasar a Opus por defecto: se toma como «sin elegir».
+        mine = {k: v for k, v in mine.items() if k not in ("plan", "default")}
+    cfg["models"] = {**DEFAULTS["models"], **mine}
     cfg["repos"] = list(cfg["repos"])
     for r in load_discovered():
         if r not in cfg["repos"] and r not in (cfg.get("ignore_repos") or []):
@@ -534,19 +539,27 @@ PLAN = RULES + """
 
 FASE 1 · ANÁLISIS. Todavía no cambies ningún archivo.
 Lee la tarea y el código que haga falta y decide cómo abordarla:
+- Si la tarea es de diagnóstico, investigación o consejo (algo falla y no se sabe por qué, «qué me recomiendas»,
+  «ayúdame a entender…»), antes del plan razona sobre el caso concreto como lo harías en una conversación: qué
+  dicen los síntomas que da (fíjate en los detalles: qué falla y qué no, cuándo), qué hipótesis explican eso,
+  ordenadas por probabilidad, y qué prueba confirmaría o descartaría cada una. El plan y lo que construyas deben
+  salir de esas hipótesis, no ser una solución genérica. Piensa también en cómo lo va a usar la persona (qué
+  tiene que hacer ella, en qué equipo, durante cuánto tiempo, qué te tiene que devolver) y que el resultado se
+  lo ponga fácil.
 - Si tiene varios pasos, divídela en subtareas (entre 2 y 7, títulos cortos de una línea). Si es sencilla, no hace
   falta. Si la tarea ya tiene subtareas, consérvalas (mismos títulos y estado) y añade solo las que falten.
 - Pregunta SOLO si hay una decisión que cambia de verdad el resultado y que no puedes deducir del código ni de la
   tarea. Cada pregunta con 2-4 opciones concretas. Si puedes decidir tú de forma razonable, decide y no preguntes.
 
-- Elige el modelo con el que se implementará, el más barato que la haga bien: "haiku" para cambios pequeños y
-  mecánicos (textos, configuración, renombrar, un arreglo de pocas líneas); "sonnet" para la mayoría (funciones
-  nuevas, bugs acotados, tests, documentación); "opus" solo si hace falta razonar mucho (diseño o arquitectura,
-  bugs difíciles, refactors grandes, seguridad, cambios delicados en muchos archivos).
+- Elige el modelo con el que se implementará. Por defecto "opus" (tú). Baja a uno más barato solo si, tras
+  analizarla, ves claro que lo hará igual de bien: "haiku" para cambios pequeños y mecánicos (textos,
+  configuración, renombrar, un arreglo de pocas líneas); "sonnet" si el plan deja todo decidido y lo que queda es
+  ejecutarlo sin criterio propio (un cambio acotado y bien entendido, tests o documentación de algo ya hecho).
+  Si hay que pensar el problema, diagnosticar, diseñar o decidir sobre la marcha, "opus".
 
 Explica el plan en pocas líneas y termina el mensaje con este bloque (listas vacías si no hay):
 ```json
-{{"modelo": "sonnet", "subtareas": [{{"title": "…", "status": "pendiente"}}], "preguntas": [{{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}}]}}
+{{"modelo": "opus | sonnet | haiku", "subtareas": [{{"title": "…", "status": "pendiente"}}], "preguntas": [{{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}}]}}
 ```"""
 
 IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el plan.
@@ -585,10 +598,15 @@ IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el
   ```chart con JSON: {"type": "bar" o "line", "title": "…", "unit": "…", "data": [{"label": "…", "value": 1}]}
   (para varias series: "series": [{"name": "…", "data": [{"label": "…", "value": 1}]}]). Solo si aporta; texto o
   tabla si basta.
-  Formato (el tablero lo enseña como secciones plegables): una primera frase con el estado («Terminado. …»), y
-  después secciones, cada una en una línea `**Hecho**`, `**Comprobado**`, `**Decisiones**`, `**Próximos pasos**`,
-  `**Qué revisar**` seguida de su contenido (viñetas `- …`, tablas, código). Omite las que no apliquen. Termínalo
-  con el estado de las subtareas (mismos títulos que en el plan) y lo aprendido:
+  Escríbelo para mí, que no he visto cómo trabajabas, no para quien revisa el código: empieza por lo que me sirve.
+  Formato (el tablero enseña cada título `## …` como una sección plegable): una primera frase con el estado
+  («Terminado. …») y lo esencial en una o dos frases más; después secciones con títulos `## …` que encajen con
+  lo que has hecho, en el orden en que me sirven. Si tengo que hacer algo yo (lanzar un script, probar algo,
+  devolverte datos), lo primero es una sección que me lo explique paso a paso con las órdenes exactas
+  (p. ej. «## Cómo usarlo», «## Durante la prueba», «## Qué me tienes que mandar»). Después, según aplique, qué
+  has hecho y por qué, qué has descubierto o sospechas, qué has comprobado, decisiones y qué queda o qué revisar.
+  No metas secciones vacías ni de relleno. Termínalo con este bloque JSON (el tablero lo quita del informe; no lo
+  menciones): el estado de las subtareas (mismos títulos que en el plan) y lo aprendido:
   ```json
   {"subtareas": [{"title": "…", "status": "hecho"}],
    "tareas_nuevas": [{"title": "…", "description": "…", "why": "…"}],
