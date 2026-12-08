@@ -40,6 +40,8 @@ Lo aprendido en tareas anteriores de este repo (lo apunta el agente del tablero 
 - Para probar index.html en un navegador sin red: copiarlo quitando los <link> de fuentes y el <script> de js-yaml del CDN, inyectar un openTask(...) con una tarea falsa y lanzar `timeout 40 google-chrome --headless=new --no-sandbox --user-data-dir=<dir nuevo> --screenshot=...`; con los enlaces extern
 - Para ver qué hizo el agente en el PC: `journalctl --user -u tablero-agente --since "-2 days" | grep <repo>`; el agente no tiene tests, se prueba importando agente.py con importlib y sustituyendo `notify`, `git` y `read_board`.
 - Las mejoras del agente (`agente.py`) no afectan a las tareas ya en marcha: el agente se reinicia solo cuando acaban todas, así que lo que se ve en el tablero de esas tareas depende de la versión antigua.
+- `claude -p --resume <id>` con una sesión que no existe devuelve un result con `result` vacío, `errors: ["No conversation found…"]` y `startup_failure_reason: resume_target_not_found` (código de salida 0).
+- En el mini PC no está pyflakes: `python3 -m venv /tmp/pf && /tmp/pf/bin/pip install -q pyflakes && /tmp/pf/bin/pyflakes agente/agente.py`. Para importar agente.py en pruebas hay que sustituir también `claude_env` (necesita cfg['workdir']).
 <!-- notas del agente: fin -->
 
 <!-- modelos: inicio (lo mantiene el agente del tablero) -->
