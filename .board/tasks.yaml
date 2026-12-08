@@ -10,7 +10,7 @@
 #     updated: 2026-12-05
 project: tablero
 description: "Tablero kanban que lee .board/tasks.yaml de todos los repos vía la API de GitHub"
-updated: 2026-12-07
+updated: 2026-12-08
 tasks:
   - id: T-001
     title: Tablero kanban que lee los tasks.yaml de cada repo
@@ -397,3 +397,18 @@ tasks:
         status: pendiente
         notes: "El usuario 1234 no puede cambiar el DHCP del router. Opciones: pedir el usuario de administrador a la operadora, o dejarlo (el mini PC y el NAS ya usan el router como DNS)."
         options: ["Pedir el usuario de administrador a la operadora y quitarlo", "Dejarlo así"]
+  - id: T-020
+    title: "Que las tareas del PC salgan como en VS Code"
+    description: "El agente del PC trabaja con Opus por defecto (y baja a Sonnet o Haiku solo si Opus ve que la tarea es mecánica o la hace bien uno más barato), razona sobre el caso antes de planificar las tareas de diagnóstico o consulta, escribe el informe pensando en lo que tiene que hacer el usuario y el tablero enseña la conversación con formato."
+    why: "La misma petición (T-005 de test, micro cortes de red) dio en VS Code un resultado mucho mejor y mejor presentado que en el tablero: el análisis iba con Sonnet, el ejemplo del JSON empujaba a elegir Sonnet, el molde de PR no encaja con tareas de diagnóstico y la conversación se veía con el Markdown en bruto."
+    status: en_curso
+    updated: 2026-12-08
+    subtasks:
+      - title: "Opus por defecto en análisis e implementación; baja de modelo solo si Opus lo decide"
+        status: pendiente
+      - title: "Tareas de diagnóstico o consulta: razonar sobre el caso antes del plan"
+        status: pendiente
+      - title: "Informe orientado al usuario, con títulos libres y sin JSON visible"
+        status: pendiente
+      - title: "Tablero: conversación con Markdown y sin el JSON técnico"
+        status: pendiente
