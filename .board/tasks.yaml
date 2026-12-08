@@ -434,3 +434,9 @@ tasks:
     status: revision
     updated: 2026-12-08
     notes: "Probado el 08/12 desde el PC Windows: la señal llegó a la rama despertar (el primer intento chocó con otro aviso simultáneo y el reintento lo arregló). La regla llega al CLAUDE.md de los demás repos cuando el agente del mini PC se actualice y arranque; en tablero ya está."
+  - id: T-022
+    title: "Planificar con Opus y elegir modelo por subtarea"
+    description: "El agente del PC planifica siempre con Opus y, en el plan, asigna a cada subtarea el modelo que necesita (Haiku, Sonnet u Opus). La implementación va subtarea a subtarea, cada una con su modelo, en la misma sesión de Claude; la revisión final y el informe los hace Opus si alguna subtarea fue con un modelo más barato. El tablero enseña el modelo de cada subtarea."
+    why: "El usuario quiere la calidad de Opus donde hace falta pensar sin pagar Opus en las partes mecánicas: hasta ahora toda la implementación iba con un único modelo."
+    status: en_curso
+    updated: 2026-12-08
