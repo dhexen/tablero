@@ -435,7 +435,7 @@ tasks:
     title: "Planificar con Opus y elegir modelo por subtarea"
     description: "El agente del PC planifica siempre con Opus y, en el plan, asigna a cada subtarea el modelo que necesita (Haiku, Sonnet u Opus). La implementación va subtarea a subtarea, cada una con su modelo, en la misma sesión de Claude; la revisión final y el informe los hace Opus si alguna subtarea fue con un modelo más barato. Si un tramo barato se encuentra un problema, Opus lo analiza y rehace el plan (subtareas nuevas con su modelo, una tarea relacionada con subtareas y modelos, o preguntas). Además, antes de acabar Claude pide una revisión independiente con un subagente, y el agente lo comprueba en el registro de la sesión. El tablero enseña el modelo de cada subtarea."
     why: "El usuario quiere la calidad de Opus donde hace falta pensar sin pagar Opus en las partes mecánicas: hasta ahora toda la implementación iba con un único modelo."
-    status: revision
+    status: hecho
     updated: 2026-12-08
     notes: "Sustituida por T-023: el usuario prefirió que el PC trabaje igual que una sesión de VS Code, así que el código de T-022 (tramos, replanificación, revisión exigida, modelo por subtarea) se ha quitado. Se puede pasar a hecho sin más."
     subtasks:
