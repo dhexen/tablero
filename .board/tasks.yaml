@@ -407,10 +407,10 @@ tasks:
     agent_model: sonnet
     subtasks:
       - title: "Opus por defecto en análisis e implementación; baja de modelo solo si Opus lo decide"
-        status: en_curso
+        status: hecho
       - title: "Tareas de diagnóstico o consulta: razonar sobre el caso antes del plan"
-        status: pendiente
+        status: hecho
       - title: "Informe orientado al usuario, con títulos libres y sin JSON visible"
-        status: pendiente
+        status: hecho
       - title: "Tablero: conversación con Markdown y sin el JSON técnico"
-        status: pendiente
+        status: hecho
