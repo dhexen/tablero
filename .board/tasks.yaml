@@ -425,6 +425,8 @@ tasks:
         status: hecho
       - title: "Tablero: conversación con Markdown y sin el JSON técnico"
         status: hecho
+      - title: "Actualizar la rama con main y resolver conflictos"
+        status: en_curso
   - id: T-021
     title: "Despertar el mini PC cuando la cola no la escribe el tablero"
     description: "Si una sesión de Claude (o git a mano) pone una tarea en cola para el PC y hace push, el tablero no escribe despertar.json y el NAS no enciende el mini PC: la tarea espera hasta que algo lo despierte. Solución elegida: un script que escribe la señal con git y una regla en el bloque del CLAUDE.md que el agente mantiene en cada repo, para que las sesiones lo lancen al encolar."
