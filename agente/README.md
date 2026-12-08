@@ -25,7 +25,7 @@ Para que Claude trabaje sin supervisión necesita un token de larga duración: e
 
 Para no gastar tokens de más, cada fase usa el modelo justo:
 
-- **Análisis**: siempre con `models.plan` (Sonnet por defecto). Además del plan, propone con qué modelo implementar: Haiku para cambios pequeños y mecánicos, Sonnet para la mayoría y Opus solo para lo difícil.
+- **Análisis**: siempre con `models.plan` (Opus por defecto, como en VS Code). Además del plan, propone con qué modelo implementar: Opus por defecto; baja a Sonnet (trabajo acotado y claro) o a Haiku (cambios mecánicos) solo si está seguro de que lo hace igual de bien. En tareas de diagnóstico o consulta razona primero sobre el caso y de ahí salen las subtareas.
 - **Implementación**: con el modelo propuesto, que queda anotado en la tarea (`agent_model`) y se ve en la tarjeta. Si en la ficha del tablero eliges un modelo a mano (campo `model`), ese manda. Si el propuesto no está en `models.allowed`, usa `models.default`.
 - Se le pide que use subagentes con Haiku para buscar y explorar.
 - El informe de la tarea dice qué modelo se usó y cuánto costó.

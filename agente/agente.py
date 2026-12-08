@@ -54,9 +54,10 @@ DEFAULTS = {
     # Carpetas locales (no están en GitHub) que algún repo usa con una ruta relativa como «../rpg-books»:
     # {"rpg-books": "~/Documentos/proyecto/rol/rpg-books"} crea ese enlace junto a las copias del agente.
     "links": {},
-    # Modelo de Claude en cada fase, para no gastar de más: el análisis va con uno barato y propone con cuál
-    # implementar («modelo» en su JSON); un campo `model` en la tarea, puesto desde el tablero, manda sobre eso.
-    "models": {"plan": "sonnet", "default": "sonnet", "allowed": ["haiku", "sonnet", "opus"]},
+    # Modelo de Claude en cada fase: el análisis y la implementación van con Opus (como en VS Code); el análisis
+    # puede bajar la implementación a «sonnet» o «haiku» («modelo» en su JSON) solo si la tarea es mecánica o la
+    # hace bien uno más barato. Un campo `model` en la tarea, puesto desde el tablero, manda sobre eso.
+    "models": {"plan": "opus", "default": "opus", "allowed": ["haiku", "sonnet", "opus"]},
     "model_guide": True,         # mantiene la pauta de modelos en el CLAUDE.md de cada repo (rama por defecto)
     # Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente). No hay lista de órdenes bloqueadas:
     # Claude puede hacer lo mismo que en VS Code. "claude_github": true le da además tus credenciales de GitHub.
@@ -534,19 +535,25 @@ PLAN = RULES + """
 
 FASE 1 · ANÁLISIS. Todavía no cambies ningún archivo.
 Lee la tarea y el código que haga falta y decide cómo abordarla:
+- Si la tarea es de diagnóstico, consulta o investigación (averiguar la causa de algo, medir, comparar opciones,
+  revisar el estado de un sistema), antes de planificar razona sobre el caso como lo harías en una conversación:
+  qué se sabe, qué hipótesis hay y qué haría falta comprobar para descartarlas (datos, registros, órdenes, fuentes).
+  Mira lo que puedas ya (solo lectura) y escribe ese razonamiento en el mensaje. Las subtareas salen de ahí: cada
+  una es una comprobación o un paso concreto, no un genérico «investigar».
 - Si tiene varios pasos, divídela en subtareas (entre 2 y 7, títulos cortos de una línea). Si es sencilla, no hace
   falta. Si la tarea ya tiene subtareas, consérvalas (mismos títulos y estado) y añade solo las que falten.
 - Pregunta SOLO si hay una decisión que cambia de verdad el resultado y que no puedes deducir del código ni de la
   tarea. Cada pregunta con 2-4 opciones concretas. Si puedes decidir tú de forma razonable, decide y no preguntes.
 
-- Elige el modelo con el que se implementará, el más barato que la haga bien: "haiku" para cambios pequeños y
-  mecánicos (textos, configuración, renombrar, un arreglo de pocas líneas); "sonnet" para la mayoría (funciones
-  nuevas, bugs acotados, tests, documentación); "opus" solo si hace falta razonar mucho (diseño o arquitectura,
-  bugs difíciles, refactors grandes, seguridad, cambios delicados en muchos archivos).
+- Elige el modelo con el que se implementará. Por defecto "opus". Baja solo si estás seguro de que la tarea es
+  mecánica o la hace igual de bien uno más barato: "haiku" para cambios pequeños y mecánicos (textos,
+  configuración, renombrar, un arreglo de pocas líneas); "sonnet" para trabajo acotado y claro (una función o un
+  bug concreto, tests, documentación). Ante la duda, "opus": diagnóstico, diseño, bugs difíciles, refactors,
+  seguridad y cambios delicados o en muchos archivos van siempre con Opus.
 
 Explica el plan en pocas líneas y termina el mensaje con este bloque (listas vacías si no hay):
 ```json
-{{"modelo": "sonnet", "subtareas": [{{"title": "…", "status": "pendiente"}}], "preguntas": [{{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}}]}}
+{{"modelo": "opus", "subtareas": [{{"title": "…", "status": "pendiente"}}], "preguntas": [{{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}}]}}
 ```"""
 
 IMPLEMENT = """FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el plan.
