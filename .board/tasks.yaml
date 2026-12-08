@@ -377,8 +377,8 @@ tasks:
     notes: "Hecho el 07/12: agente pasado al mini PC, apagado automático visto, WoL desde el NAS probado (35 s), señal del tablero funcionando (el NAS vio una a las 21:28), IPs fijas en ambos (el router de la operadora no deja reservas). Credenciales en el portátil, ~/.config/minipc/ (clave, nas-clave) y ~/.ssh/id_ed25519_minipc."
     subtasks:
       - title: "Probar de punta a punta: tarea en cola con el mini PC apagado, el NAS lo enciende, el agente la hace y se apaga"
-        status: en_curso
-        notes: "07/12: el NAS mandó el WoL pero el mini PC no despertó tras apagarse solo (21:58 → 22:30). Sí despertó en 36 s tras 2 min y tras 30 min apagado, pero apagado a mano con alarma RTC de respaldo. Hipótesis: sin alarma RTC programada la placa no deja lista la tarjeta. Prueba sin alarma lanzada esa noche (apagado automático + WoL del NAS 30 min después); si se confirma: que apagado-inactivo.sh programe siempre una alarma lejana (rtcwake -m no -s 604800) antes de apagar."
+        status: hecho
+        notes: "08/12: tras toda la noche apagado (se apagó solo, sin alarma) el WoL del NAS lo encendió en 35 s. Ciclo real: se apagó solo a las 08:20, el NAS mandó el WoL a las 08:21 al ver una señal del tablero, arrancó a las 08:21:27 e hizo la T-006 de test (pull request #8). El único fallo (07/12 22:30) fue tras un apagado en la misma sesión en que se cambió la red a IP fija en caliente; no se ha repetido."
       - title: "Comprobar que el agente del mini PC acaba una tarea real (Claude, gh, push y pull request)"
         status: hecho
         notes: "T-004 de test: hecha en menos de 1 min, pull request #6."
@@ -397,6 +397,9 @@ tasks:
         status: pendiente
         notes: "El usuario 1234 no puede cambiar el DHCP del router. Opciones: pedir el usuario de administrador a la operadora, o dejarlo (el mini PC y el NAS ya usan el router como DNS)."
         options: ["Pedir el usuario de administrador a la operadora y quitarlo", "Dejarlo así"]
+      - title: "Vigilar encendidos sin motivo del mini PC"
+        status: pendiente
+        notes: "El 08/12 a la 01:00 se encendió sin WoL del NAS ni alarma conocida (se volvió a apagar solo a los 18 min). Si se repite, mirar la BIOS (encendido por RTC, por PCIe/USB) y el registro del arranque."
   - id: T-020
     title: "Que las tareas del PC salgan como en VS Code"
     description: "El agente del PC trabaja con Opus por defecto (y baja a Sonnet o Haiku solo si Opus ve que la tarea es mecánica o la hace bien uno más barato), razona sobre el caso antes de planificar las tareas de diagnóstico o consulta, escribe el informe pensando en lo que tiene que hacer el usuario y el tablero enseña la conversación con formato."
