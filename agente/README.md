@@ -4,7 +4,8 @@ Servicio para un PC Linux que trabaja solo en las tareas que pasas a «En curso�
 
 1. El tablero escribe `agent: cola` en la tarea.
 2. El agente (cada minuto) la ve, la marca `agent: trabajando`, crea la rama `agente/<id>-<título>`, abre VS Code y lanza Claude Code sin supervisión.
-3. Al acabar sube la rama, abre un pull request y pasa la tarea a `status: revision` con `agent: hecho` (o `error`), `pr` y `agent_notes` (el informe de Claude).
+3. Claude trabaja en esa rama como en una sesión de VS Code (ver «Igual que una sesión de VS Code»).
+4. Al acabar sube la rama, abre un pull request y pasa la tarea a `status: revision` con `agent: hecho` (o `error`), `pr` y `agent_notes` (la respuesta final de Claude).
 
 Nunca la pasa a `hecho`: eso lo decides tú tras revisar el pull request.
 
@@ -23,14 +24,9 @@ Para que Claude trabaje sin supervisión necesita un token de larga duración: e
 
 ## Modelos
 
-Se trabaja con Opus por defecto, para que el resultado sea como en una sesión de VS Code, y solo se baja de modelo cuando Opus ve que no hace falta:
-
-- **Análisis**: siempre con `models.plan` (Opus por defecto). Si la tarea es de diagnóstico o consejo, razona antes sobre los síntomas e hipótesis. Asigna a cada subtarea su modelo (`model` en la subtarea, se ve en el tablero): Haiku para lo mecánico, Sonnet para ejecutar lo que el plan deja decidido, Opus para pensar, diagnosticar o diseñar.
-- **Implementación por tramos**: las subtareas seguidas con el mismo modelo van en una ejecución, todas en la misma sesión de Claude (cada una ve lo anterior). Si todas van con el mismo modelo, una sola ejecución como antes. Si alguna fue con un modelo más barato, la última ejecución es de Opus: revisa toda la rama, corrige y escribe el informe (como último tramo si le toca, o en una revisión aparte).
-- **Problemas por el camino**: si un tramo barato se encuentra algo que el plan no preveía (o acaba con error), no improvisa: lo explica en `problema` y Opus lo analiza en la misma sesión y rehace el plan (subtareas nuevas o cambiadas con su modelo), crea una tarea relacionada con sus subtareas y modelos si es grande, o te pregunta. Como mucho `max_replans` veces por ejecución (2); después lo remata Opus en la revisión final.
-- `agent_model` guarda el modelo general de la tarea (el de las subtareas sin modelo y el de la última ejecución). Si en la ficha del tablero eliges un modelo a mano (campo `model`), ese hace toda la tarea, sin tramos. Si el propuesto no está en `models.allowed`, usa `models.default` (Opus). Un `config.json` con `"plan": "sonnet", "default": "sonnet"` (lo que traía el ejemplo antes) se toma como no elegido y usa Opus; para quedarte de verdad con Sonnet, pon otra combinación o fija el modelo en cada tarea desde el tablero.
-- Se le pide que use subagentes con Haiku para buscar y explorar.
-- El informe de la tarea dice qué modelo se usó y cuánto costó.
+- Claude trabaja con `models.default` (Opus), como una sesión de VS Code. Dentro de la sesión delega en subagentes más baratos cuando le conviene, igual que en VS Code, siguiendo la pauta de modelos del `CLAUDE.md`.
+- Si en la ficha del tablero eliges un modelo a mano (campo `model`), ese hace la tarea. El modelo usado queda en `agent_model` y se ve en la tarjeta; el informe dice cuánto costó.
+- Un `config.json` con `"plan": "sonnet", "default": "sonnet"` (lo que traía el ejemplo antiguo) se toma como no elegido y usa Opus. `models.plan` ya no se usa: no hay fase de análisis.
 - Al arrancar, el agente deja una pauta de modelos en el `CLAUDE.md` de la rama por defecto de cada repo, entre marcas `<!-- modelos: … -->`, para que también la sigan las sesiones que abres a mano. Si cambia la pauta en `agente.py`, se actualiza sola; lo que hay fuera de las marcas no lo toca. Para desactivarlo: `"model_guide": false`.
 
 ## Día a día
@@ -47,7 +43,6 @@ Se trabaja con Opus por defecto, para que el resultado sea como en una sesión d
 - Repos nuevos: cada 10 minutos busca repos de los mismos dueños con `.board/tasks.yaml` que no estén en `repos` (p. ej. los creados con «Añadir proyecto») y los añade solo; quedan en `~/.config/tablero-agente/repos-descubiertos.json`. Para que no toque alguno, ponlo en `ignore_repos`; para desactivarlo, `"discover_repos": false`.
 - Varias a la vez: hasta `max_parallel` tareas (2 por defecto), de repos distintos. En el tablero se ve qué hace cada una (fase y últimas acciones de Claude, vía `estado.json` en la rama `uso`) y se puede parar con «Parar la tarea» (`agent_stop`). «Ver conversación» enseña toda la conversación de Claude en la tarea, como en VS Code (el agente la lee del registro de la sesión y la publica cada minuto). Las subtareas se van marcando mientras trabaja: Claude apunta su avance en `.agente-progreso.json` y el agente lo sube al tablero cada minuto.
 - Lo aprendido: al acabar cada tarea, Claude propone notas para las siguientes (cómo se prueban las cosas, rarezas del entorno…) y el agente las apunta en «Notas del agente» del CLAUDE.md de la rama base (`learn`, máximo `max_learned_notes`). Si una nota está mal, bórrala sin más.
-- Revisión independiente, como en VS Code: antes de acabar, Claude lanza un subagente (o la skill de revisión) que lee la petición y el diff sin sus conclusiones, y corrige lo que encuentre. Si el cambio tiene al menos `review_min_lines` líneas (40) y en el registro de la sesión no hay ningún subagente ni skill de revisión, el agente no la da por acabada y se lo pide, dentro de `max_continues`. Si tras esos intentos sigue sin revisión, la entrega igual (no es un error).
 - No para a medias: si Claude acaba sin informe, con un error o con subtareas pendientes y sin preguntar nada, el agente le pide que siga (y que arregle el error o pregunte) hasta `max_continues` veces (3) antes de dejarla en error.
 - Órdenes colgadas: Claude trabaja sin los alias de tu shell (`CLAUDE_ENV_FILE` con `unalias -a`), y si da su resultado pero el proceso no se cierra en un minuto, el agente lo cierra con todo lo que lanzó.
 - Se actualiza solo: cada 10 minutos hace `git pull` de este repo. Si hay versión nueva y está trabajando, deja de recoger tareas, espera a que acaben las que lleva y se reinicia; si está libre, se reinicia en el momento.
@@ -81,15 +76,20 @@ Si reservas el tema con una cuenta de ntfy, guarda el token de acceso como `NTFY
 
 **Si alguien entra en el PC** con tu usuario, tiene lo mismo que el agente: el token y los clones. Por eso importa que el token no tenga Administration y caduque. Si sospechas algo, revoca el token en GitHub › Settings › Developer settings y crea otro.
 
-## Qué puede hacer (y en qué se parece a VS Code)
+## Igual que una sesión de VS Code
 
-El agente lanza Claude Code con los mismos permisos que una sesión interactiva (`--dangerously-skip-permissions`):
-shell, web, subagentes, tests. No está limitado a tareas sencillas. Las diferencias con VS Code son que nadie le
-contesta a mitad (solo puede dejar preguntas «Decidir: …») y que corta a los `timeout_minutes`. Los prompts le piden
-hacer la tarea completa (buscar, escribir, probar, comprobar) sin pedir permiso.
-Además usa lo mismo que VS Code: `claude -p` carga el CLAUDE.md del repo, tus ajustes y skills de usuario, y los
-prompts le piden razonar a fondo, invocar skills, delegar en subagentes (en paralelo si procede), revisar su propio
-diff antes de acabar y diagnosticar los fallos en vez de recortar la tarea. Salvo que fijes `model` en la tarea, el modelo lo elige el análisis.
+El agente lanza Claude Code (`claude -p`, el mismo motor que la extensión) dentro de la copia del repo y con los mismos
+permisos que una sesión interactiva (`--dangerously-skip-permissions`). Así carga lo mismo que VS Code en ese
+proyecto: su `CLAUDE.md`, `.claude/settings.json`, hooks, skills y comandos, más los ajustes, skills y plugins de
+usuario del `~/.claude` **del mini PC** (no los de tus otros equipos: hay que tenerlos instalados también allí).
+
+La petición le llega casi tal cual, con un envoltorio mínimo (`RULES` e `IMPLEMENT` en `agente.py`): que trabaja sin
+nadie delante, cómo dejarte preguntas en el tablero, que no toque `tasks.yaml` ni haga push, y que termine con su
+respuesta final (la misma que daría en VS Code) y un pequeño JSON para el agente. No hay fase de análisis ni formato
+de informe impuesto: cómo hacer la tarea lo decide Claude con lo que el proyecto tenga configurado.
+
+Lo que sigue siendo distinto: nadie le contesta a mitad (solo puede dejar preguntas «Decidir: …» y esperar), el corte
+a los `timeout_minutes` y que no hay contexto del editor (archivo abierto, selección).
 
 ## Charla de la tarea
 
@@ -99,7 +99,7 @@ enseña como un hilo de más nuevo a más antiguo: lo último arriba y destacado
 
 ## Peticiones nuevas en una tarea
 
-Cuando pides cambios (o respondes) y aparecen cosas que no estaban, Claude las añade a `subtasks` de la tarea. Si una
+Si Claude lleva una lista de pasos en `.agente-progreso.json`, el agente la sube a `subtasks` de la tarea. Si una
 petición es demasiado grande para esa tarea, el agente crea una tarea aparte en `pendiente` con todo lo pedido
 (`description`, `why`, `related: T-001`) y de id `T-001b`, `T-001c`… (campo `tareas_nuevas` del JSON final), y deja en
 la tarea original una subtarea «Ampliado en T-001b: …». Esto vale para todos los repos del tablero: la configuración
@@ -122,9 +122,3 @@ Comprobado, Decisiones, Próximos pasos, Qué revisar…). Dentro entiende Markd
 Nunca se inserta HTML del informe (todo se construye con nodos de texto). Si pides mockups, el agente te da
 directamente la URL de vista previa de la rama (htmlpreview.github.io) para abrirla antes de fusionar.
 Los informes pueden llegar a 16.000 caracteres, el «Paso a paso» a 12.000 (cada frase hasta 700) y la charla a 60.000.
-
-## Diferencias reales con VS Code
-
-Mismo binario, mismos permisos, mismo CLAUDE.md, ajustes y skills. Lo que cambia: no hay nadie para contestar a
-mitad de tarea (solo «Decidir: …»), el corte a `timeout_minutes`, y no hay contexto del editor (archivo abierto,
-selección, diagnósticos del IDE). El informe final ya no se pide «breve»: se pide con las mismas explicaciones que en VS Code.

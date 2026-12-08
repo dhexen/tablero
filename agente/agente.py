@@ -54,10 +54,9 @@ DEFAULTS = {
     # Carpetas locales (no están en GitHub) que algún repo usa con una ruta relativa como «../rpg-books»:
     # {"rpg-books": "~/Documentos/proyecto/rol/rpg-books"} crea ese enlace junto a las copias del agente.
     "links": {},
-    # Modelo de Claude en cada fase: el análisis va con Opus, que decide con cuál implementar («modelo» en su JSON):
-    # Opus salvo que vea que la tarea es mecánica o que la hace igual de bien uno más barato. Un campo `model` en la
-    # tarea, puesto desde el tablero, manda sobre eso.
-    "models": {"plan": "opus", "default": "opus", "allowed": ["haiku", "sonnet", "opus"]},
+    # Modelo con el que trabaja Claude (como el de una sesión de VS Code; dentro, Claude delega en subagentes más
+    # baratos cuando le conviene). Un campo `model` en la tarea, puesto desde el tablero, manda sobre este.
+    "models": {"default": "opus", "allowed": ["haiku", "sonnet", "opus"]},
     "model_guide": True,         # mantiene la pauta de modelos en el CLAUDE.md de cada repo (rama por defecto)
     # Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente). No hay lista de órdenes bloqueadas:
     # Claude puede hacer lo mismo que en VS Code. "claude_github": true le da además tus credenciales de GitHub.
@@ -74,13 +73,6 @@ DEFAULTS = {
     # Si Claude para sin haber acabado (sin informe, con error o con subtareas pendientes) y sin preguntas, el agente
     # retoma su sesión y le pide que siga, que busque cómo resolver el error o que pregunte; como mucho estas veces.
     "max_continues": 3,
-    # Si un tramo con un modelo barato se encuentra un problema, el modelo del análisis lo estudia y rehace el plan;
-    # como mucho estas veces por ejecución (después lo remata en la revisión final).
-    "max_replans": 2,
-    # Con un cambio de al menos estas líneas (añadidas + quitadas), la tarea no se da por acabada hasta que Claude
-    # haya pedido una revisión independiente (subagente o skill de revisión); se le pide igual que si no hubiera
-    # acabado, dentro de «max_continues». 0 = no se exige.
-    "review_min_lines": 40,
     # Cada 10 min busca repos de los mismos dueños con .board/tasks.yaml que no estén en «repos» (p. ej. los creados
     # con «Añadir proyecto» en el tablero) y los añade; se guardan en repos-descubiertos.json. «ignore_repos» los excluye.
     "discover_repos": True,
@@ -115,7 +107,8 @@ def load_config():
     mine = cfg.get("models") or {}
     if str(mine.get("plan", "")).lower() == "sonnet" and str(mine.get("default", "")).lower() == "sonnet":
         # Lo que traía config.ejemplo.json antes de pasar a Opus por defecto: se toma como «sin elegir».
-        mine = {k: v for k, v in mine.items() if k not in ("plan", "default")}
+        mine = {k: v for k, v in mine.items() if k != "default"}
+    mine.pop("plan", None)   # ya no hay fase de análisis
     cfg["models"] = {**DEFAULTS["models"], **mine}
     cfg["repos"] = list(cfg["repos"])
     for r in load_discovered():
@@ -515,185 +508,44 @@ def slug(s):
 # ---------------------------------------------------------------------------
 # Una tarea
 # ---------------------------------------------------------------------------
-RULES = """Estás trabajando SIN SUPERVISIÓN en el repo {repo}, en la rama {branch} (sale de {base}).
-Nadie está mirando la pantalla: no uses herramientas para preguntar. Si necesitas que decida yo, sigue las
-instrucciones de abajo para dejarme preguntas; las responderé desde el tablero.
+RULES = """Estás trabajando SIN SUPERVISIÓN en el repo {repo}, en la rama {branch} (sale de {base}). Nadie mira la
+pantalla: no uses herramientas para preguntar; si necesitas que decida yo, abajo te digo cómo dejarme preguntas
+(las respondo desde el tablero).
 
-Tarea {tid} del tablero, tal como está ahora en .board/tasks.yaml:
+Lo que te pido es la tarea {tid} del tablero, tal como está en .board/tasks.yaml (su `description` es la petición,
+como si te la escribiera en Visual Studio Code):
 
 ```yaml
 {block}
 ```
 
-Reglas de esta sesión (mandan sobre lo que diga la sección «Tablero de tareas» del CLAUDE.md):
-- No edites .board/tasks.yaml ni cambies de rama: la tarea y sus subtareas las actualiza el agente.
-- No hagas push ni abras pull requests: lo hace el agente.
-- Las subtareas «Decidir: …» con `answer` son decisiones que ya he tomado: síguelas.
-- Trabaja con la misma autonomía que en una sesión interactiva de Visual Studio Code: tienes todas las herramientas
-  (shell, web, subagentes). Si la tarea implica buscar información, descargar o consultar fuentes, ejecutar el
-  proyecto, escribir y lanzar tests o comprobar el resultado, hazlo tú sin pedir permiso. Si te ofreces a hacer
-  algo útil que entra en la tarea, hazlo. Las preguntas solo para decisiones que de verdad no puedes tomar.
-- Usa TODO el arsenal de Claude Code, igual que en VS Code: razona a fondo antes de actuar, las skills disponibles
-  (invócalas con la herramienta Skill cuando encajen), los subagentes (en paralelo para trabajo independiente),
-  búsqueda web, tests, y revisa tu propio trabajo. Si algo falla, diagnostica la causa y búscale otra vía en vez
-  de rendirte o de entregar una versión recortada. Aplican el CLAUDE.md del repo y tus ajustes de usuario.
-- Si te pido mockups, maquetas o una página para elegir entre opciones, déjalos como HTML autocontenido en la rama
-  y en tu informe dame DIRECTAMENTE la URL que podré abrir antes de fusionar (con la rama de esta tarea):
-  https://htmlpreview.github.io/?https://github.com/{repo}/blob/{branch}/<ruta>.html . Tras fusionar, la de GitHub Pages
-  si el repo la usa. No me mandes a abrir el fichero en local."""
+Trabaja exactamente como lo harías en una sesión de VS Code en este proyecto, con su CLAUDE.md, sus skills, sus
+hooks, subagentes y tu criterio. Solo cambia esto, porque no hay nadie delante (manda sobre la sección «Tablero de
+tareas» del CLAUDE.md):
+- No edites .board/tasks.yaml, no cambies de rama, no hagas push ni abras pull requests: lo hace el agente que te
+  ha lanzado. Haz commits en esta rama.
+- Las subtareas «Decidir: …» con `answer` son decisiones que ya he tomado.
+- Si me dejas páginas HTML para ver (mockups, informes), dame su URL de vista previa de la rama:
+  https://htmlpreview.github.io/?https://github.com/{repo}/blob/{branch}/<ruta>.html"""
 
-PLAN = RULES + """
-
-FASE 1 · ANÁLISIS. Todavía no cambies ningún archivo.
-Lee la tarea y el código que haga falta y decide cómo abordarla:
-- Si la tarea es de diagnóstico, investigación o consejo (algo falla y no se sabe por qué, «qué me recomiendas»,
-  «ayúdame a entender…»), antes del plan razona sobre el caso concreto como lo harías en una conversación: qué
-  dicen los síntomas que da (fíjate en los detalles: qué falla y qué no, cuándo), qué hipótesis explican eso,
-  ordenadas por probabilidad, y qué prueba confirmaría o descartaría cada una. El plan y lo que construyas deben
-  salir de esas hipótesis, no ser una solución genérica. Piensa también en cómo lo va a usar la persona (qué
-  tiene que hacer ella, en qué equipo, durante cuánto tiempo, qué te tiene que devolver) y que el resultado se
-  lo ponga fácil.
-- Si tiene varios pasos, divídela en subtareas (entre 2 y 7, títulos cortos de una línea). Si es sencilla, no hace
-  falta. Si la tarea ya tiene subtareas, consérvalas (mismos títulos y estado) y añade solo las que falten.
-- Pregunta SOLO si hay una decisión que cambia de verdad el resultado y que no puedes deducir del código ni de la
-  tarea. Cada pregunta con 2-4 opciones concretas. Si puedes decidir tú de forma razonable, decide y no preguntes.
-
-- Asigna a cada subtarea («modelo») el modelo más barato que la haga igual de bien. Las subtareas se hacen en
-  orden, en esta misma conversación, cada una con su modelo (quien haga una ve todo lo anterior, incluido este
-  plan). Si hay subtareas con modelos distintos, al final tú (Opus) revisas todo el trabajo, corriges y escribes
-  el informe; si todas van con el mismo modelo, ese hace la tarea entera, revisión e informe incluidos (no bajes
-  todas a uno barato si el conjunto necesita criterio). Si un modelo barato se encuentra un problema que el plan
-  no preveía, vuelves tú a analizarlo y rehacer el plan. Criterio:
-  - "haiku": cambios pequeños y mecánicos (textos, configuración, renombrar, formato, un arreglo de pocas líneas).
-  - "sonnet": ejecutar algo que el plan deja decidido, sin criterio propio (un cambio acotado y bien entendido,
-    tests o documentación de algo ya hecho).
-  - "opus": pensar el problema, diagnosticar, diseñar, investigar o decidir sobre la marcha. Ante la duda, "opus".
-  Para que el que venga detrás pueda trabajar sin adivinar, si una subtarea va con haiku o sonnet deja en el
-  plan lo que haya decidido para ella (archivos, enfoque). «modelo» general: el de la tarea si no tiene subtareas.
-
-Explica el plan en pocas líneas y termina el mensaje con este bloque (listas vacías si no hay):
-```json
-{{"modelo": "opus | sonnet | haiku", "subtareas": [{{"title": "…", "status": "pendiente", "modelo": "opus | sonnet | haiku"}}], "preguntas": [{{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}}]}}
-```"""
-
-IMPLEMENT_RULES = """- Haz commits en esta rama a medida que avances, con mensajes claros en español.
-- Delega en subagentes (en paralelo si son independientes) cuando ayude: investigación, exploración amplia, revisión
-  independiente de tu trabajo. Model "haiku" solo para buscar o leer código y tareas mecánicas; para razonar o
-  escribir código, el modelo por defecto. No los lances para lo que resuelves con pocas llamadas.
-- Si el proyecto tiene tests o build, ejecútalos antes de acabar y arregla lo que rompas; si no los hay y la
-  tarea los justifica, escribe los que hagan falta. Comprueba el resultado real (ejecútalo, mira la salida), no
-  des por bueno algo que no has visto funcionar.
-- Haz la tarea completa, con todos los pasos que implique (buscar, escribir, probar, documentar): no te quedes en
-  una versión mínima. Cuanto más se complique, más importante es dejar el informe claro de lo que queda.
-- Si te bloquea una decisión que solo puedo tomar yo, deja hecho y con commit lo que puedas y termina con:
+IMPLEMENT = """Cómo terminar:
+- Si te bloquea una decisión que solo puedo tomar yo, deja hecho y con commit lo que puedas y termina con el bloque
+  JSON de abajo con tus «preguntas» (2-4 opciones cada una).
+- Si no, tu último mensaje es tu respuesta final, la misma que me darías en VS Code (el tablero la enseña con
+  Markdown y es la descripción del pull request), seguida de este bloque, que lee el agente y no se me enseña
+  (listas vacías si no hay):
   ```json
-  {"preguntas": [{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}]}
-  ```
-- Cada vez que empieces o acabes una subtarea, escribe en `.agente-progreso.json` (en la raíz del repo; git lo
-  ignora, no lo añadas a los commits) la lista COMPLETA de subtareas con su estado actual, con los mismos títulos que
-  en el plan: [{"title": "…", "status": "en_curso"}, {"title": "…", "status": "hecho"}, …]. Estados: «pendiente»,
-  «en_curso» o «hecho». El agente lo lleva al tablero cada minuto para que se vea cómo avanzas.
-- Mientras trabajas, ve contando en una frase o dos qué haces y por qué antes de cada paso importante (el tablero
-  enseña esas frases como «Paso a paso», sin código ni salidas de órdenes).
-- Si en esta petición hay cosas nuevas que no estaban en las subtareas, añádelas en «subtareas» (título corto,
-  con su estado) para que el tablero las muestre. Si una de las peticiones es demasiado grande para esta tarea
-  (varios días de trabajo, un proyecto en sí mismo), no la hagas aquí: descríbela en «tareas_nuevas» con todo lo
-  pedido (title, description, why) y se creará una tarea aparte relacionada (T-001b…). Haz en esta lo demás.
-"""
-
-IMPLEMENT_END = """- Antes de dar la tarea por acabada, pide una revisión independiente, como harías en VS Code: lanza un subagente
-  (herramienta Agent) o la skill de revisión de código, y dale la petición y dónde está el trabajo (esta rama, el
-  diff respecto a la rama base), pero NO tus conclusiones, para que lo lea sin tu sesgo y busque fallos reales.
-  Comprueba lo que encuentre, corrige lo que sea real y cuenta en el informe qué encontró y qué arreglaste. Solo
-  si el cambio es trivial (unas pocas líneas sin lógica) basta con que lo revises tú. El agente comprueba en el
-  registro de la sesión que la revisión se ha hecho.
-- Si no, tu ÚLTIMO mensaje es el informe para el pull request y el tablero, en español. Escríbelo con la misma
-  riqueza y las mismas explicaciones que darías en una sesión de Visual Studio Code: no lo resumas en tres líneas.
-  Explica qué has hecho y por qué, qué has descubierto, qué has comprobado (con los resultados reales), decisiones
-  tomadas y alternativas descartadas, próximos pasos si quedan y qué debería revisar yo. El tablero lo muestra a
-  pantalla completa y entiende Markdown: usa tablas (`| a | b |`) para comparar o listar datos, bloques de código
-  con su lenguaje para órdenes, salidas y fragmentos, **negritas**, `código en línea`, listas y enlaces. Para
-  mostrar cifras que se entienden mejor en gráfico (comparativas, evolución, reparto) puedes añadir un bloque
-  ```chart con JSON: {"type": "bar" o "line", "title": "…", "unit": "…", "data": [{"label": "…", "value": 1}]}
-  (para varias series: "series": [{"name": "…", "data": [{"label": "…", "value": 1}]}]). Solo si aporta; texto o
-  tabla si basta.
-  Escríbelo para mí, que no he visto cómo trabajabas, no para quien revisa el código: empieza por lo que me sirve.
-  Formato (el tablero enseña cada título `## …` como una sección plegable): una primera frase con el estado
-  («Terminado. …») y lo esencial en una o dos frases más; después secciones con títulos `## …` que encajen con
-  lo que has hecho, en el orden en que me sirven. Si tengo que hacer algo yo (lanzar un script, probar algo,
-  devolverte datos), lo primero es una sección que me lo explique paso a paso con las órdenes exactas
-  (p. ej. «## Cómo usarlo», «## Durante la prueba», «## Qué me tienes que mandar»). Después, según aplique, qué
-  has hecho y por qué, qué has descubierto o sospechas, qué has comprobado, decisiones y qué queda o qué revisar.
-  No metas secciones vacías ni de relleno. Termínalo con este bloque JSON (el tablero lo quita del informe; no lo
-  menciones): el estado de las subtareas (mismos títulos que en el plan) y lo aprendido:
-  ```json
-  {"subtareas": [{"title": "…", "status": "hecho"}],
+  {"preguntas": [{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}],
    "tareas_nuevas": [{"title": "…", "description": "…", "why": "…"}],
    "aprendizajes": ["…"], "obsoletas": ["…"]}
   ```
-- «aprendizajes» (0 a 3, lo normal es ninguno o uno): solo lo que no se deduce leyendo el código y le ahorraría
-  tiempo a quien haga la próxima tarea en este repo: cómo se ejecutan los tests o el build, órdenes que fallan o
-  se cuelgan en esta máquina, dependencias o carpetas externas, convenciones que no están escritas. Una frase
-  cada uno. Nada sobre esta tarea en concreto ni lo que ya diga el CLAUDE.md. El agente los apunta en la sección
-  «Notas del agente» del CLAUDE.md: no la edites tú.
-- «obsoletas»: notas de esa sección (copiadas tal cual) que hayas comprobado que ya no son ciertas."""
+  «tareas_nuevas»: trabajo que haya salido y sea demasiado grande para esta tarea (se crea aparte, en pendiente).
+  «aprendizajes» (lo normal es ninguno): lo que no se deduce del código y ahorraría tiempo en la próxima tarea de
+  este repo (cómo se prueba, órdenes que fallan en esta máquina…); el agente lo apunta en la sección «Notas del
+  agente» del CLAUDE.md, que no debes editar tú. «obsoletas»: notas de esa sección que ya no sean ciertas.
+- Opcional: si la tarea tiene varios pasos y quieres que se vea el avance en el tablero, lleva la lista en
+  `.agente-progreso.json` (raíz del repo, git lo ignora): [{"title": "…", "status": "pendiente|en_curso|hecho"}]."""
 
-IMPLEMENT = "FASE 2 · IMPLEMENTACIÓN. Implementa ahora la tarea siguiendo el plan.\n" + IMPLEMENT_RULES + IMPLEMENT_END
-
-# Implementación por tramos: subtareas seguidas con el mismo modelo van juntas en una ejecución.
-STEP = """FASE 2 · IMPLEMENTACIÓN POR TRAMOS (tramo {n}). Ahora trabajas con el modelo «{model}». Haz SOLO estas
-subtareas del plan, en orden:
-{items}
-Las demás las harán después otras ejecuciones (quizá con otro modelo); no las empieces. En las reglas de abajo,
-«la tarea» son estas subtareas. Si para hacer bien las
-tuyas descubres que el plan no se sostiene o falta algo, hazlo si es pequeño y cuéntalo; si es grande, añádelo
-como subtarea nueva.
-"""
-
-STEP_END = """- Si te encuentras un problema que el plan no preveía y que no es trivial (el enfoque no funciona, hay que tomar una
-  decisión de diseño, un error que no sabes resolver, falta algo grande), NO improvises: haz commit de lo que tengas
-  y termina explicándolo en «problema» (qué pasa, qué has probado, qué crees que haría falta). El modelo que hizo
-  el plan lo analizará y lo rehará. Lo pequeño y evidente, arréglalo tú y cuéntalo.
-- Al acabar tus subtareas, márcalas «hecho» en `.agente-progreso.json` y termina con un mensaje breve: qué has
-  hecho, qué has comprobado y lo que deba saber quien siga (decisiones, rarezas, lo que falte). Sin informe largo:
-  el informe final lo escribe la última ejecución. Termina con:
-  ```json
-  {"subtareas": [{"title": "…", "status": "hecho"}], "problema": ""}
-  ```"""
-
-REPLAN = """REPLANIFICACIÓN. El tramo {n}, hecho con el modelo «{model}», se ha encontrado con un problema que el plan no
-preveía:
-
-{problem}
-
-Ahora trabajas tú, el modelo que hizo el plan. No cambies archivos todavía salvo para investigar. Mira qué hay hecho
-en la rama (git log, git diff) y analiza el problema: la causa, las soluciones posibles y cuál es mejor. Después
-decide cómo seguir:
-- Si se resuelve dentro de esta tarea, rehaz el plan: da la lista COMPLETA de subtareas en el orden en que deben
-  hacerse (las hechas también, como «hecho»; las que ya no tengan sentido, «hecho» y explícalo), con las nuevas o
-  cambiadas donde toquen (títulos cortos), cada una con su «modelo» con el mismo criterio que en el análisis. Deja
-  escrito lo que hayas decidido para que quien las haga no tenga que adivinar.
-- Si es demasiado grande para esta tarea (otro proyecto, varios días), descríbelo en «tareas_nuevas», con sus
-  subtareas y el modelo de cada una, y sigue con lo demás de esta.
-- Si hace falta que decida yo, pregunta (2-4 opciones concretas).
-Explica en pocas líneas qué pasa y qué has decidido, y termina con:
-```json
-{{"subtareas": [{{"title": "…", "status": "pendiente", "modelo": "opus | sonnet | haiku"}}],
- "tareas_nuevas": [{{"title": "…", "description": "…", "why": "…", "subtareas": [{{"title": "…", "modelo": "…"}}]}}],
- "preguntas": [{{"pregunta": "…", "por_que": "…", "opciones": ["…", "…"]}}]}}
-```"""
-
-LAST_STEP = """Eres el último tramo. Al acabar tus subtareas (y cualquier subtarea anterior que haya quedado sin hacer),
-revisa el trabajo completo de la rama como lo haría otra persona, también lo que hicieron modelos más baratos
-({cheap}): `git log`, `git diff {base}...HEAD`, y que funcione de verdad. Corrige lo que encuentres y escribe el
-informe final.
-"""
-
-REVIEW = """FASE 3 · REVISIÓN E INFORME. Ahora trabajas tú con «{model}». Parte de las subtareas las hicieron modelos más
-baratos ({cheap}). Revisa el trabajo completo de la rama (`git log`, `git diff {base}...HEAD`) como lo haría otra
-persona: que cumpla lo pedido y el plan, que funcione de verdad (ejecútalo y mira la salida) y que no haya errores,
-cabos sueltos ni nada recortado. Corrige lo que encuentres, haz lo que quede pendiente y escribe el informe final.
-"""
 
 CONTINUE = """La ejecución anterior acabó sin terminar la tarea: {why}
 
@@ -701,53 +553,18 @@ Sigue donde lo dejaste (mira git log, el estado de la rama y lo que tengas en ma
 acabada si está terminada, si necesitas que decida yo o si hay un error que no puedes resolver. Si algo falla, busca
 la causa y prueba soluciones antes de rendirte; si de verdad no puedes seguir sin una decisión o una acción mía
 (p. ej. algo físico), termina con el JSON de «preguntas» explicando qué necesitas. Si alguna subtarea no tiene
-sentido hacerla, márcala «hecho» y explica en el informe por qué. Al acabar, informe y JSON final como antes.
+sentido hacerla, márcala «hecho» y explica por qué. Al acabar, respuesta final y JSON como antes.
 
 """
 
 
-LIMIT_RE = re.compile(r"usage limit|rate.?limit|hit your limit|límite de uso|credit balance", re.I)
-
-
-def changed_lines(d, base):
-    """Líneas añadidas + quitadas en la rama respecto a la base, con lo que no tenga commit."""
-    total = 0
-    for args in (("diff", "--shortstat", f"origin/{base}...HEAD"), ("diff", "--shortstat", "HEAD")):
-        p = git(d, *args, check=False)
-        total += sum(int(x) for x in re.findall(r"(\d+) (?:insertion|deletion)", p.stdout or ""))
-    return total
-
-
-def asked_review(sid):
-    """Si en la sesión Claude ha lanzado un subagente o una skill de revisión (revisión independiente)."""
-    path = session_transcript(sid) if sid else None
-    if not path:
-        return True   # sin registro no lo puedo comprobar: no bloqueo
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            if '"tool_use"' not in line:
-                continue
-            try:
-                content = (json.loads(line).get("message") or {}).get("content")
-            except ValueError:
-                continue
-            for c in content if isinstance(content, list) else []:
-                if not isinstance(c, dict) or c.get("type") != "tool_use":
-                    continue
-                name, inp = c.get("name"), c.get("input") or {}
-                if name in ("Agent", "Task") or (name == "Skill" and "review" in str(inp.get("skill", "")).lower()):
-                    return True
-    return False
-
-
-def unfinished(r, data, d, cfg=None, session=None, base=None):
+def unfinished(r, data, d):
     """Por qué no se puede dar por acabada esta ejecución de Claude, o None si sí (terminada, con preguntas, parada
-    por el usuario o sin uso de la suscripción, que no se arregla insistiendo). Con cfg, sesión y base, además exige
-    la revisión independiente si el cambio es grande."""
+    por el usuario o sin uso de la suscripción, que no se arregla insistiendo)."""
     if r.get("stopped") or clean_questions(data.get("preguntas")):
         return None
     text = str(r.get("text") or "")
-    if LIMIT_RE.search(text):
+    if re.search(r"usage limit|rate.?limit|hit your limit|límite de uso|credit balance", text, re.I):
         return None
     if not r.get("ok"):
         return "terminó con un error: " + " ".join(text.split())[-600:]
@@ -762,11 +579,6 @@ def unfinished(r, data, d, cfg=None, session=None, base=None):
     left = [x["title"] for x in subs if x["status"] != "hecho" and not x["title"].lower().startswith("decidir")]
     if left:
         return "quedan subtareas sin hacer: " + "; ".join(left)
-    need = int((cfg or {}).get("review_min_lines") or 0)
-    if need and base and changed_lines(d, base) >= need and not asked_review(session):
-        return ("no has pedido la revisión independiente. Lanza ahora un subagente (herramienta Agent) o la skill "
-                "de revisión con la petición y el diff de la rama, sin tus conclusiones; corrige lo que encuentre y "
-                "vuelve a escribir el informe completo con lo que encontró")
     return None
 
 
@@ -805,7 +617,6 @@ En las instrucciones de abajo, «la tarea» son estos cambios.
 """
 
 SUB_STATUSES = ("pendiente", "en_curso", "revision", "hecho")
-SUB_MODELS = ("haiku", "sonnet", "opus")   # de más barato a más caro
 
 
 def clean_subtasks(items):
@@ -816,11 +627,7 @@ def clean_subtasks(items):
         if not isinstance(it, dict) or not str(it.get("title") or "").strip():
             continue
         st = str(it.get("status") or "pendiente").strip().lower()
-        sub = {"title": " ".join(str(it["title"]).split())[:200], "status": st if st in SUB_STATUSES else "pendiente"}
-        model = str(it.get("modelo") or it.get("model") or "").strip().lower()
-        if model in SUB_MODELS:
-            sub["model"] = model
-        out.append(sub)
+        out.append({"title": " ".join(str(it["title"]).split())[:200], "status": st if st in SUB_STATUSES else "pendiente"})
     return out[:15]
 
 
@@ -832,8 +639,7 @@ def clean_new_tasks(items):
             continue
         out.append({"title": " ".join(str(it["title"]).split())[:120],
                     "description": str(it.get("description") or "").strip()[:2000],
-                    "why": str(it.get("why") or "").strip()[:600],
-                    "subtasks": [{**x, "status": "pendiente"} for x in clean_subtasks(it.get("subtareas"))]})
+                    "why": str(it.get("why") or "").strip()[:600]})
     return out[:3]
 
 
@@ -861,8 +667,6 @@ def add_related_tasks(text, parent, items):
         for n, (k, v) in enumerate(fields):
             new.append(" " * (F - 2) + ("- " if n == 0 else "  ") * 1 + f"{k}: {yaml_value(v)}" if n == 0
                        else " " * F + f"{k}: {yaml_value(v)}")
-        if it.get("subtasks"):   # con su modelo cada una, si el análisis lo dio
-            new += [" " * F + "subtasks:"] + render_items(it["subtasks"], F)
     at = blocks[-1]["end"]
     lines[at:at] = new
     return eol.join(lines) + (eol if trailing else ""), ids
@@ -889,8 +693,6 @@ def merge_subtasks(existing, updates):
     for u in updates:
         if u["title"] in by_title:
             by_title[u["title"]]["status"] = u["status"]
-            if u.get("model"):
-                by_title[u["title"]]["model"] = u["model"]
         else:
             out.append(dict(u))
             by_title[u["title"]] = out[-1]
@@ -1666,156 +1468,6 @@ def save_branch(d, base, tid, what, branch=None):
     return int(git(d, "rev-list", "--count", f"origin/{base}..HEAD").stdout.strip() or 0)
 
 
-def reordered(change, plan):
-    """Cambio de subtareas con las del plan rehecho en su orden (las demás, como decisiones, delante)."""
-    subs = change.get("subtasks")
-    if not isinstance(subs, list):
-        return change
-    pos = {x["title"]: i for i, x in enumerate(plan)}
-    return {**change, "subtasks": [x for x in subs if x.get("title") not in pos]
-            + sorted((x for x in subs if x.get("title") in pos), key=lambda x: pos[x["title"]])}
-
-
-def create_related(repo, d, default, tid, items):
-    """Crea ya las tareas relacionadas (p. ej. antes de quedarse esperando respuesta, para que no se pierdan)."""
-    try:
-        commit_board(d, default, tid, {}, f"Agente: tareas relacionadas con {tid}",
-                     post=lambda text: add_related_tasks(text, tid, items)[0])
-        log(f"{repo} {tid}: tareas relacionadas creadas: " + "; ".join(t["title"] for t in items))
-    except Exception as e:
-        log(f"{repo} {tid}: no he podido crear las tareas relacionadas: {e}")
-
-
-def board_subtasks(d, default, tid):
-    """Subtareas de la tarea tal como están ahora en el tablero (con su modelo si lo tienen)."""
-    lines, blk = task_in(read_board(d, default) or "", tid)
-    return clean_subtasks(parse_subtasks(lines, blk) or [])
-
-
-def model_steps(cfg, subs, fallback):
-    """Tramos de la implementación: [(modelo, [títulos])], con las subtareas pendientes seguidas que van con el
-    mismo modelo juntas. Las que no tienen modelo (o uno no permitido) van con `fallback`."""
-    steps = []
-    for x in subs:
-        if x["status"] == "hecho" or x["title"].lower().startswith("decidir"):
-            continue
-        m = pick_model(cfg, x.get("model")) or fallback
-        if steps and steps[-1][0] == m:
-            steps[-1][1].append(x["title"])
-        else:
-            steps.append((m, [x["title"]]))
-    return steps
-
-
-def run_steps(cfg, repo, d, default, base, branch, tid, title, session, subs, model, use, attach, intro=""):
-    """Implementación con un modelo por subtarea. Si las pendientes van todas con el mismo modelo, una sola ejecución
-    como siempre. Si no, va por tramos (subtareas seguidas con el mismo modelo), cada uno en una ejecución de la misma
-    sesión con su modelo. Si un tramo se encuentra un problema que el plan no preveía (o acaba con error), vuelve el
-    modelo del análisis (Opus) a estudiarlo y rehace el plan: subtareas nuevas con su modelo, una tarea nueva
-    relacionada o preguntas; como mucho `max_replans` veces. La última ejecución la hace Opus: revisa todo y escribe
-    el informe, como último tramo si le toca o en una revisión aparte.
-    Devuelve (prompt, modelo, sesión, tareas nuevas) de esa última ejecución, que lanza run_task, o None si ya ha
-    dejado la tarea esperando respuesta o parada."""
-    steps = model_steps(cfg, subs, model)
-    if len({m for m, _ in steps}) < 2:
-        return intro + IMPLEMENT + attach, (steps[0][0] if steps else model), session, []
-    top = pick_model(cfg, cfg["models"]["plan"], cfg["models"]["default"]) or steps[-1][0]
-    rank = lambda m: SUB_MODELS.index(m) if m in SUB_MODELS else len(SUB_MODELS)
-    items = lambda titles: "\n".join(f"- {t}" for t in titles)
-    max_replans = int(cfg.get("max_replans", 2))
-    used, tried, new_tasks, replans, n = set(), set(), [], 0, 0
-
-    def handoff(r, data, note):
-        """Si la ejecución se paró o deja preguntas, deja la tarea así y devuelve True."""
-        if r.get("stopped"):
-            finish(cfg, repo, d, default, base, branch, tid, title, False,
-                   "La has parado desde el tablero durante la implementación.", [], use, model, session,
-                   new_tasks=new_tasks)
-            return True
-        if LIMIT_RE.search(str(r.get("text") or "")):   # sin uso de la suscripción: insistir no lo arregla
-            finish(cfg, repo, d, default, base, branch, tid, title, False, str(r.get("text") or "").strip(), [], use,
-                   model, session, new_tasks=new_tasks)
-            return True
-        questions = clean_questions(data.get("preguntas"))
-        if r["ok"] and questions:
-            if new_tasks:   # que no se pierdan mientras espera respuesta
-                create_related(repo, d, default, tid, new_tasks)
-                new_tasks.clear()
-            wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, questions,
-                             clean_subtasks(data.get("subtareas")), note, model, use)
-            return True
-        return False
-
-    log(f"{repo} {tid}: implementación por tramos: " + " → ".join(f"{m or 'por defecto'} ({len(t)})" for m, t in steps))
-    while n < 15:   # tope de seguridad: cada vuelta hace al menos una subtarea nueva
-        steps = model_steps(cfg, [x for x in subs if x["title"] not in tried], model)
-        if not steps or (len(steps) == 1 and steps[0][0] == top):
-            break
-        m, titles = steps[0]
-        n += 1
-        tried.update(titles)
-        used.add(m)
-        log(f"{repo} {tid}: tramo {n} con {m or 'el modelo por defecto'}: {'; '.join(titles)[:200]}")
-        live_set(repo, tid, fase=f"tramo {n} ({m or 'por defecto'})")
-        r = run_claude(cfg, d, (intro if n == 1 else "") + STEP.format(n=n, model=m or "por defecto", items=items(titles))
-                       + IMPLEMENT_RULES + STEP_END + attach, session=session, model=m)
-        add_usage(use, r)
-        session = r["session"] or session
-        data, note = extract_json(r["text"])
-        new_tasks += clean_new_tasks(data.get("tareas_nuevas"))
-        try:
-            sync_progress(d, default, tid)
-            done = clean_subtasks(data.get("subtareas"))
-            if done:
-                commit_board(d, default, tid, lambda text: subtasks_change(text, tid, done), f"Agente: avance de {tid}")
-        except Exception as e:
-            log(f"{repo} {tid}: no he podido subir el avance de las subtareas: {e}")
-        if handoff(r, data, note):
-            return None
-        problem = str(data.get("problema") or "").strip()
-        if not problem and not r["ok"]:
-            problem = "La ejecución acabó con un error: " + " ".join(str(r.get("text") or "").split())[-600:]
-        if problem:
-            if m == top or replans >= max_replans:
-                log(f"{repo} {tid}: problema en el tramo {n}; lo resuelve la ejecución final ({top})")
-                break
-            replans += 1
-            log(f"{repo} {tid}: problema en el tramo {n} ({m}); {top} lo analiza y rehace el plan ({replans}/{max_replans})")
-            live_set(repo, tid, fase=f"replanifica ({top})")
-            r = run_claude(cfg, d, REPLAN.format(n=n, model=m or "por defecto", problem=problem[:2000]) + attach,
-                           session=session, model=top)
-            add_usage(use, r)
-            session = r["session"] or session
-            data, note = extract_json(r["text"])
-            new_tasks += clean_new_tasks(data.get("tareas_nuevas"))
-            if handoff(r, data, note):
-                return None
-            if not r["ok"]:
-                log(f"{repo} {tid}: la replanificación falló; sigue la ejecución final")
-                break
-            plan = clean_subtasks(data.get("subtareas"))
-            if plan:
-                commit_board(d, default, tid, lambda text: reordered(subtasks_change(text, tid, plan), plan),
-                             f"Agente: plan rehecho en {tid}")
-                tried.difference_update(x["title"] for x in plan if x["status"] != "hecho")   # las que rehace el plan
-        try:
-            subs = board_subtasks(d, default, tid)
-        except Exception as e:
-            log(f"{repo} {tid}: no he podido releer las subtareas: {e}")
-    try:   # también si se salió del bucle a medias: lo que añadiera el último tramo
-        subs = board_subtasks(d, default, tid)
-    except Exception as e:
-        log(f"{repo} {tid}: no he podido releer las subtareas: {e}")
-    cheap = ", ".join(sorted({x for x in used if x and x != top}, key=rank)) or "otros"
-    steps = model_steps(cfg, [x for x in subs if x["title"] not in tried], model)
-    if len(steps) == 1 and steps[0][0] == top:
-        live_set(repo, tid, fase=f"último tramo ({top}) e informe")
-        return (STEP.format(n=n + 1, model=top, items=items(steps[0][1])) + LAST_STEP.format(cheap=cheap, base=base)
-                + IMPLEMENT_RULES + IMPLEMENT_END + attach, top, session, new_tasks)
-    live_set(repo, tid, fase=f"revisión e informe ({top})")
-    return REVIEW.format(model=top, cheap=cheap, base=base) + IMPLEMENT_RULES + IMPLEMENT_END + attach, top, session, new_tasks
-
-
 def wait_for_answers(cfg, repo, d, default, base, branch, tid, title, session, questions, plan, note, model, use):
     """Deja las preguntas en la tarea, guarda el avance y espera a que se respondan desde el tablero."""
     if save_branch(d, base, tid, "avance antes de preguntar", branch):
@@ -1993,12 +1645,11 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                  f"Agente: {'cambios pedidos en' if request else ('retomo' if resuming else 'empiezo')} {tid}")
     CURRENT.task = (repo, default, tid)
     CURRENT.steps = []
-    live_start(repo, tid, title, "cambios pedidos" if request else ("implementación" if resuming else "análisis"))
+    live_start(repo, tid, title, "cambios pedidos" if request else ("retoma" if resuming else "trabajando"))
     publish_live(cfg, force=True)
     notify(cfg, f"{tid} · el PC {'aplica tus cambios' if request else ('retoma la tarea' if resuming else 'ha empezado')}",
            f"{repo.split('/')[1]}: {title}" + (f"\n\n«{request[:300]}»" if request else ""), kind="inicio", task=(repo, tid))
     use = new_usage()
-    step_tasks = []   # tareas nuevas que salen al replanificar un tramo
     branch = None
     try:
         git(d, "fetch", "-q", "origin")
@@ -2023,33 +1674,10 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         if prior and branch == prior:
             attach += PRIOR_WORK.format(branch=branch, base=base)
         manual = pick_model(cfg, fields.get("model"))   # fijado a mano desde el tablero: manda
-        if not resuming:
-            plan_model = pick_model(cfg, cfg["models"]["plan"])
-            r = run_claude(cfg, d, PLAN.format(block=block_text, **fmt) + attach, model=plan_model)
-            add_usage(use, r)
-            if not r["ok"]:
-                return finish(cfg, repo, d, default, base, branch, tid, title, False,
-                              ("La has parado desde el tablero durante el análisis." if r.get("stopped")
-                               else "Falló el análisis de la tarea: " + r["text"]), [], use, plan_model, r["session"])
-            data, plan_text = extract_json(r["text"])
-            subs, questions = clean_subtasks(data.get("subtareas")), clean_questions(data.get("preguntas"))
-            model = manual or pick_model(cfg, data.get("modelo"), cfg["models"]["default"])
-            log(f"{repo} {tid}: análisis ({plan_model or 'modelo por defecto'}): {len(subs)} subtarea(s) "
-                f"({', '.join(x.get('model') or '-' for x in subs)}), {len(questions)} pregunta(s); "
-                f"modelo general {model or 'por defecto'}"
-                + (" (fijado a mano)" if manual else ""))
-            if questions:
-                return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions,
-                                        subs, plan_text, model, use)
-            commit_board(d, default, tid,
-                         lambda text: {**subtasks_change(text, tid, subs), **({"agent_model": model} if model else {})},
-                         f"Agente: plan de {tid}")
-            live_set(repo, tid, fase="implementación")
-            out = run_steps(cfg, repo, d, default, base, branch, tid, title, r["session"], [] if manual else subs,
-                            model, use, attach)
-            if out is None:   # ya espera respuesta o se paró
-                return
-            prompt, model, session, step_tasks = out
+        if not resuming:   # como escribir la tarea en VS Code: una sesión, sin fases
+            model = manual or pick_model(cfg, cfg["models"]["default"])
+            log(f"{repo} {tid}: empiezo con {model or 'el modelo por defecto'}" + (" (fijado a mano)" if manual else ""))
+            prompt = RULES.format(block=block_text, **fmt) + "\n\n" + IMPLEMENT + attach
         else:
             model = manual or pick_model(cfg, fields.get("agent_model"), cfg["models"]["default"])
             if request and session:
@@ -2057,14 +1685,8 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             elif request:   # tarea de antes de guardar la sesión: conversación nueva sobre su rama
                 prompt = (RULES.format(block=current_block(d, default, tid), **fmt) + "\n\n"
                           + CHANGES_NEW.format(request=request) + IMPLEMENT + attach)
-            else:   # tras responder: sigue por tramos con lo que quede, cada subtarea con su modelo
-                intro = ANSWERED.format(tid=tid, block=current_block(d, default, tid))
-                out = run_steps(cfg, repo, d, default, base, branch, tid, title, session,
-                                [] if manual else board_subtasks(d, default, tid), model, use, attach, intro)
-                if out is None:
-                    return
-                prompt, model, session, step_tasks = out
-        # Al retomar una sesión con --resume se puede cambiar de modelo: el análisis y la implementación van aparte.
+            else:
+                prompt = ANSWERED.format(tid=tid, block=current_block(d, default, tid)) + IMPLEMENT + attach
         r = run_claude(cfg, d, prompt, session=session, model=model)
         if not r["ok"] and session and "conversation" in r["text"].lower():
             add_usage(use, r)
@@ -2081,7 +1703,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         data, report = extract_json(r["text"])
         tries = int(cfg.get("max_continues") or 0)
         for attempt in range(tries):
-            why = unfinished(r, data, d, cfg, session, base)
+            why = unfinished(r, data, d)
             if not why or not session:
                 break
             log(f"{repo} {tid}: no ha acabado ({why[:150]}); le pido que siga ({attempt + 1}/{tries})")
@@ -2105,7 +1727,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                                     report, model, use)
         finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report or "Claude terminó sin informe.",
                clean_subtasks(data.get("subtareas")), use, model, session, learned=data,
-               new_tasks=(step_tasks + clean_new_tasks(data.get("tareas_nuevas")))[:3])
+               new_tasks=clean_new_tasks(data.get("tareas_nuevas")))
     except Exception as e:
         log(f"{repo} {tid}: error: {e}\n{traceback.format_exc()}")
         # Guardo la sesión y la rama: desde la ficha se puede «Reintentar donde se quedó» sin empezar de cero.
@@ -2183,7 +1805,7 @@ MODEL_GUIDE = GUIDE_START + """
 - **Opus**: solo cuando hace falta razonar mucho: diseño o arquitectura, bugs difíciles, refactors grandes, seguridad.
 - Subagentes: pasa `model: "haiku"` para explorar o buscar, `"sonnet"` para trabajo delegado normal; no lances subagentes para lo que se resuelve con pocas llamadas.
 - En una sesión interactiva no puedes cambiar tu propio modelo: si para la tarea pedida el de la sesión es claramente excesivo (Opus para algo trivial) o se queda corto, dilo en una línea al empezar (se cambia con `/model`).
-- El agente del PC Linux planifica con Opus y elige el modelo de cada subtarea (campo `model` de la subtarea); un campo `model` en la tarea, puesto desde el tablero, fija uno para toda la tarea.
+- El agente del PC Linux trabaja como una sesión de VS Code, con Opus por defecto (delegando en subagentes más baratos como aquí); un campo `model` en la tarea, puesto desde el tablero, fija otro.
 
 ## Mandar una tarea al PC sin el tablero web
 
