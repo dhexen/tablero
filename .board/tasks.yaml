@@ -458,7 +458,7 @@ tasks:
     status: en_curso
     updated: 2026-12-08
     notes: "Probado con Claude simulado: tarea nueva (una sola sesión con Opus y el envoltorio mínimo, unas 390 palabras frente a unas 1.300 antes), tarea que pregunta, modelo fijado a mano, retomar tras responder y pedir cambios. pyflakes sin avisos."
-    agent: cola
+    agent: trabajando
     subtasks:
       - title: "Envoltorio mínimo y una sola sesión, sin fase de análisis"
         status: hecho
