@@ -112,6 +112,8 @@ a{color:var(--accent)}
 .col h2{font-size:14px;font-weight:600;margin:0;color:var(--sc)}
 .col .n{font:500 13px var(--mono);color:var(--muted)}
 .col .hint{margin-left:auto;font-size:12px;color:var(--muted)}
+.col select.sort{font:inherit;font-size:12px;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:1px 4px;max-width:150px;cursor:pointer}
+.col .hint+select.sort{margin-left:8px}
 .empty{color:var(--muted);font-size:13px;padding:10px 4px}
 
 .card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
@@ -299,6 +301,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   .board .col{display:none}
   .board .col.active{display:flex}
   .col .hint{display:none}
+  .col select.sort{margin-left:auto;font-size:14px;min-height:32px;max-width:none}
   .card{padding:12px}
   .card .head a,.card summary{padding:4px 0}
   .card summary{min-height:28px}
@@ -751,6 +754,7 @@ function appendTask(text, fields) {
   if (fields.priority) block.push(`${f}priority: ${fields.priority}`);
   if (fields.area) block.push(`${f}area: ${q(fields.area)}`);
   if (fields.model) block.push(`${f}model: ${fields.model}`);
+  block.push(`${f}created: ${todayISO()}`);
   block.push(`${f}updated: ${todayISO()}`);
   block.push(...attachmentLines(f, fields.attachments || []));
   lines.splice(at, 0, ...block);
@@ -1185,6 +1189,7 @@ function parseBoard(text, repo) {
       area: t.area != null ? String(t.area) : "",
       notes: t.notes != null ? String(t.notes) : "",
       updated: toDate(t.updated),
+      created: toDate(t.created),
       subtasks: parseSubtasks(t.subtasks),
       description: t.description != null ? String(t.description).trim() : "",
       why: t.why != null ? String(t.why).trim() : "",
@@ -1288,10 +1293,64 @@ function visibleTasks() {
     .flatMap((p) => p.tasks.map((t) => ({ ...t, projectName: p.name })))
     .filter((t) => !q || fold(`${t.title} ${t.notes} ${t.description || ""} ${t.why || ""} ${t.id} ${t.area} ${t.projectName} ${(t.subtasks || []).map((s) => `${s.title} ${s.notes}`).join(" ")}`).includes(q));
 }
+/* ---------- orden de cada columna ----------
+   Cada columna tiene su desplegable; lo elegido se guarda en este navegador.
+   «Por defecto» depende de la columna (ver SORT_DEFAULT). Los empates se
+   deshacen siempre por prioridad y luego por número de tarea. */
+const SORT_KEY = "tablero.orden.v1";
+const SORTS = [
+  { key: "defecto",     label: "Por defecto" },
+  { key: "num_asc",     label: "Nº de tarea ↑" },
+  { key: "num_desc",    label: "Nº de tarea ↓" },
+  { key: "prio",        label: "Prioridad" },
+  { key: "creada_desc", label: "Creación: recientes" },
+  { key: "creada_asc",  label: "Creación: antiguas" },
+  { key: "mod_desc",    label: "Modificación: recientes" },
+  { key: "mod_asc",     label: "Modificación: antiguas" },
+];
+const SORT_DEFAULT = { pendiente: "num_asc", en_curso: "activas", revision: "mod_desc", hecho: "mod_desc" };
+const SORT_DEFAULT_TEXT = {
+  pendiente: "por número de tarea, de la más antigua a la más nueva",
+  en_curso: "primero lo que el PC está haciendo ahora, luego por prioridad y número",
+  revision: "por última modificación (recientes primero), prioridad y número",
+  hecho: "por última modificación, recientes primero",
+};
+let sortChoice = {};
+try { sortChoice = JSON.parse(localStorage.getItem(SORT_KEY) || "{}") || {}; } catch (_) { sortChoice = {}; }
+function setSort(status, key) {
+  if (key === "defecto") delete sortChoice[status]; else sortChoice[status] = key;
+  try { localStorage.setItem(SORT_KEY, JSON.stringify(sortChoice)); } catch (_) {}
+  renderBoard();
+}
+function cmpId(a, b) {
+  const n = (t) => { const m = /(\d+)/.exec(t.id || ""); return m ? Number(m[1]) : Infinity; };
+  return n(a) - n(b) || String(a.id).localeCompare(String(b.id), "es", { numeric: true }) || String(a.projectName || "").localeCompare(String(b.projectName || ""), "es");
+}
 function sortTasks(list, status) {
-  const time = (t) => (t.updated ? t.updated.getTime() : 0);
+  const time = (d) => (d ? d.getTime() : 0);
   const prio = (t) => (t.priority in PRIO ? PRIO[t.priority] : 3);
-  return list.slice().sort((a, b) => (status === "pendiente" ? prio(a) - prio(b) : 0) || time(b) - time(a));
+  const live = (t) => (t.agent === "trabajando" ? 0 : t.agent === "cola" ? 1 : 2);
+  // Sin «created» (tareas antiguas) el número de tarea hace de fecha de creación.
+  const created = (a, b) => (a.created && b.created && time(a.created) !== time(b.created) ? time(a.created) - time(b.created) : cmpId(a, b));
+  const key = sortChoice[status] || SORT_DEFAULT[status];
+  const tie = (a, b) => prio(a) - prio(b) || cmpId(a, b);
+  const by = {
+    num_asc: (a, b) => cmpId(a, b),
+    num_desc: (a, b) => cmpId(b, a),
+    prio: tie,
+    creada_desc: (a, b) => created(b, a),
+    creada_asc: (a, b) => created(a, b),
+    mod_desc: (a, b) => time(b.updated) - time(a.updated) || (status === "hecho" && !sortChoice[status] ? cmpId(b, a) : tie(a, b)),
+    mod_asc: (a, b) => time(a.updated) - time(b.updated) || tie(a, b),
+    activas: (a, b) => live(a) - live(b) || tie(a, b),
+  }[key] || tie;
+  return list.slice().sort(by);
+}
+function sortSelect(status) {
+  const cur = sortChoice[status] || "defecto";
+  return h("select", { class: "sort", "aria-label": "Ordenar la columna", title: "Por defecto: " + SORT_DEFAULT_TEXT[status],
+      onchange: (e) => setSort(status, e.currentTarget.value) },
+    SORTS.map((o) => h("option", { value: o.key, ...(o.key === cur ? { selected: "" } : {}) }, o.label)));
 }
 
 function applyView() {
@@ -1783,7 +1842,7 @@ function renderBoard() {
         ondragover: (e) => { if (drag && drag.from !== s.key) { e.preventDefault(); e.currentTarget.classList.add("drop"); } },
         ondragleave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.classList.remove("drop"); },
         ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove("drop"); if (drag && drag.from !== s.key) doMove(drag.repo, drag.id, s.key); drag = null; } },
-      h("header", null, h("h2", null, s.label), h("span", { class: "n" }, list.length), h("span", { class: "hint" }, s.hint)),
+      h("header", null, h("h2", null, s.label), h("span", { class: "n" }, list.length), h("span", { class: "hint" }, s.hint), sortSelect(s.key)),
       list.length ? list.slice(0, limit).map(card) : h("div", { class: "empty" }, state.query ? "Nada coincide con la búsqueda." : "Nada aquí."),
       list.length > limit ? h("button", { class: "btn more", type: "button", onclick: () => { state.showAllDone = true; renderBoard(); } }, `Ver ${list.length - limit} más`) : null));
   }
