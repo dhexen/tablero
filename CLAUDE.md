@@ -63,7 +63,7 @@ Lo aprendido en tareas anteriores de este repo (lo apunta el agente del tablero 
 - **Opus**: solo cuando hace falta razonar mucho: diseño o arquitectura, bugs difíciles, refactors grandes, seguridad.
 - Subagentes: pasa `model: "haiku"` para explorar o buscar, `"sonnet"` para trabajo delegado normal; no lances subagentes para lo que se resuelve con pocas llamadas.
 - En una sesión interactiva no puedes cambiar tu propio modelo: si para la tarea pedida el de la sesión es claramente excesivo (Opus para algo trivial) o se queda corto, dilo en una línea al empezar (se cambia con `/model`).
-- El agente del PC Linux trabaja como una sesión de VS Code, con Opus por defecto (delegando en subagentes más baratos como aquí); un campo `model` en la tarea, puesto desde el tablero, fija otro.
+- El agente del PC Linux trabaja como una sesión de VS Code, con Sonnet por defecto; un campo `model` en la tarea, puesto desde el tablero, fija otro.
 
 ## Mandar una tarea al PC sin el tablero web
 
