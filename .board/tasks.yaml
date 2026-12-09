@@ -544,3 +544,12 @@ tasks:
       - title: "Decidir: qué hacer si se vuelve a colgar al apagarse"
         status: hecho
         notes: "Elegido: dejarlo como está, con el aviso del NAS. Descartado: siempre encendido o enchufe inteligente."
+  - id: T-027
+    title: Gastar menos tokens por tarea y por sesión
+    description: "Que las sesiones no lean tasks.yaml entero (las tareas hechas hace días se archivan en .board/hecho.yaml), Sonnet por defecto en el agente, y arreglar los hooks de hellotalk y kanji-srs."
+    why: "Los tasks.yaml pesan hasta 165 KB, casi todo tareas hechas, y el agente usaba Opus para todo."
+    status: revision
+    area: agente
+    notes: "Por revisar: que en la columna «Hecho» sigan saliendo todas las tareas (las archivadas, solo para consultar) y que la próxima tarea del PC empiece con Sonnet."
+    created: 2026-12-09
+    updated: 2026-12-09

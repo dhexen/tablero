@@ -37,6 +37,7 @@ CONFIG_PATH = os.path.expanduser(os.environ.get("TABLERO_AGENTE_CONFIG", "~/.con
 # Variables secretas para Claude (p. ej. CLAUDE_CODE_OAUTH_TOKEN=… de «claude setup-token»), una por línea.
 SECRETS_PATH = os.path.join(os.path.dirname(CONFIG_PATH), "secretos")
 BOARD = ".board/tasks.yaml"
+ARCHIVE = ".board/hecho.yaml"   # tareas hechas hace días, fuera de tasks.yaml para que leerlo gaste menos
 DEFAULTS = {
     "repos": [],                 # ["usuario/repo", …]
     "bases": {},                 # {"usuario/repo": "rama"}: de qué rama sale el trabajo si no es la por defecto
@@ -56,7 +57,7 @@ DEFAULTS = {
     "links": {},
     # Modelo con el que trabaja Claude (como el de una sesión de VS Code; dentro, Claude delega en subagentes más
     # baratos cuando le conviene). Un campo `model` en la tarea, puesto desde el tablero, manda sobre este.
-    "models": {"default": "opus", "allowed": ["haiku", "sonnet", "opus"]},
+    "models": {"default": "sonnet", "allowed": ["haiku", "sonnet", "opus"]},
     "model_guide": True,         # mantiene la pauta de modelos en el CLAUDE.md de cada repo (rama por defecto)
     # Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente). No hay lista de órdenes bloqueadas:
     # Claude puede hacer lo mismo que en VS Code. "claude_github": true le da además tus credenciales de GitHub.
@@ -81,6 +82,8 @@ DEFAULTS = {
     # base del repo, en una sección «Notas del agente», para que las tareas siguientes empiecen sabiéndolo.
     "learn": True,
     "max_learned_notes": 40,
+    # Días sin tocarse tras los que una tarea hecha pasa a .board/hecho.yaml (0 = nunca).
+    "archive_days": 3,
 }
 
 # Variables con credenciales de GitHub que no hereda Claude.
@@ -104,10 +107,7 @@ def load_config():
     except FileNotFoundError:
         sys.exit(f"No existe {CONFIG_PATH}. Ejecuta install.sh o copia config.ejemplo.json ahí.")
     cfg["workdir"] = os.path.expanduser(cfg["workdir"])
-    mine = cfg.get("models") or {}
-    if str(mine.get("plan", "")).lower() == "sonnet" and str(mine.get("default", "")).lower() == "sonnet":
-        # Lo que traía config.ejemplo.json antes de pasar a Opus por defecto: se toma como «sin elegir».
-        mine = {k: v for k, v in mine.items() if k != "default"}
+    mine = dict(cfg.get("models") or {})
     mine.pop("plan", None)   # ya no hay fase de análisis
     cfg["models"] = {**DEFAULTS["models"], **mine}
     cfg["repos"] = list(cfg["repos"])
@@ -522,7 +522,7 @@ como si te la escribiera en Visual Studio Code):
 Trabaja exactamente como lo harías en una sesión de VS Code en este proyecto, con su CLAUDE.md, sus skills, sus
 hooks, subagentes y tu criterio. Solo cambia esto, porque no hay nadie delante (manda sobre la sección «Tablero de
 tareas» del CLAUDE.md):
-- No edites .board/tasks.yaml, no cambies de rama, no hagas push ni abras pull requests: lo hace el agente que te
+- No edites ni leas entero .board/tasks.yaml (lo que necesitas está arriba), no cambies de rama, no hagas push ni abras pull requests: lo hace el agente que te
   ha lanzado. Haz commits en esta rama.
 - Las subtareas «Decidir: …» con `answer` son decisiones que ya he tomado.
 - Si hay que cambiar otro repo que tiene copia junto a esta (`../<dueño>__<repo>`, p. ej. ../dhexen__modelos), no
@@ -648,7 +648,7 @@ def clean_new_tasks(items):
     return out[:3]
 
 
-def add_related_tasks(text, parent, items):
+def add_related_tasks(text, parent, items, used=()):
     """Añade al final de tasks.yaml tareas pendientes relacionadas con `parent` (T-013 → T-013b, T-013c…).
     Devuelve (texto nuevo, ids creados)."""
     eol = "\r\n" if "\r\n" in text else "\n"
@@ -660,7 +660,7 @@ def add_related_tasks(text, parent, items):
     if not blocks or not items:
         return text, []
     base = re.sub(r"[a-z]+$", "", parent)
-    taken = {b["id"] for b in blocks}
+    taken = {b["id"] for b in blocks} | set(used)   # `used`: ids archivados
     ids, new, F = [], [], blocks[-1]["F"]
     for it in items:
         nid = next(f"{base}{c}" for c in "bcdefghijklmnopqrstuvwxyz" if f"{base}{c}" not in taken)
@@ -675,6 +675,77 @@ def add_related_tasks(text, parent, items):
     at = blocks[-1]["end"]
     lines[at:at] = new
     return eol.join(lines) + (eol if trailing else ""), ids
+
+
+def archive_done(text, archived, limit):
+    """Pasa a `archived` (texto de hecho.yaml, o "") las tareas hechas sin tocar desde `limit` (AAAA-MM-DD) o antes.
+    Se quedan las que el agente tiene a medias y aquellas de las que sale una tarea sin terminar (`related`).
+    Devuelve (tasks.yaml, hecho.yaml, ids movidos)."""
+    eol = "\r\n" if "\r\n" in text else "\n"
+    lines = text.replace("\r\n", "\n").split("\n")
+    blocks = task_blocks(lines)
+    old = archived.replace("\r\n", "\n").rstrip("\n").split("\n") if archived.strip() else [
+        "# Tareas hechas hace días (las archiva el agente del tablero). Las vivas están en tasks.yaml.", "tasks:"]
+    known = {b["id"] for b in task_blocks(old)}
+    is_done = lambda b: (get_field(lines, b, "status") or "").lower() == "hecho"
+    parents = {get_field(lines, b, "related") for b in blocks if not is_done(b)}
+    ids = [b["id"] for b in blocks]
+    moved = [b for b in blocks if is_done(b) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", get_field(lines, b, "updated") or "")
+             and get_field(lines, b, "updated") <= limit and b["id"] not in known and ids.count(b["id"]) == 1
+             and b["id"] not in parents
+             and (get_field(lines, b, "agent") or "").lower() not in ("cola", "trabajando", "esperando")]
+    if not moved:
+        return text, archived, []
+    for b in moved:
+        old += [("  " + l[b["F"] - 2:]) if l.strip() else "" for l in lines[b["start"]:b["end"]]]
+    for b in reversed(moved):
+        del lines[b["start"]:b["end"]]
+    if len(moved) == len(blocks):
+        lines = ["tasks: []" if re.match(r"^tasks:", l) else l for l in lines]
+    gone = [b["id"] for b in moved]
+    if [b["id"] for b in task_blocks(lines)] != [x for x in ids if x not in gone] or \
+            [b["id"] for b in task_blocks(old)][-len(gone):] != gone:
+        raise RuntimeError("No he sabido archivar las tareas hechas sin estropear el tablero.")
+    return eol.join(lines), "\n".join(old) + "\n", gone
+
+
+def archived_ids(d, branch):
+    p = git(d, "show", f"origin/{branch}:{ARCHIVE}", check=False)
+    return {b["id"] for b in task_blocks(p.stdout.replace("\r\n", "\n").split("\n"))} if p.returncode == 0 else set()
+
+
+def archive_boards(cfg):
+    """Archiva las tareas hechas de cada repo (commit y push a la rama por defecto). Solo sin tareas en marcha."""
+    days = int(cfg.get("archive_days") or 0)
+    if days <= 0:
+        return
+    limit = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+    for repo in cfg["repos"]:
+        try:
+            d = ensure_clone(cfg, repo)
+            branch, wt = default_branch(d), board_worktree(d)
+            for attempt in range(3):
+                git(wt, "fetch", "-q", "origin")
+                git(wt, "checkout", "-q", "-f", "--detach", f"origin/{branch}")
+                path, arch = os.path.join(wt, BOARD), os.path.join(wt, ARCHIVE)
+                if not os.path.exists(path):
+                    break
+                text = open(path, encoding="utf-8", newline="").read()
+                before = open(arch, encoding="utf-8", newline="").read() if os.path.exists(arch) else ""
+                out, after, ids = archive_done(text, before, limit)
+                if not ids:
+                    break
+                for name, content in ((path, out), (arch, after)):
+                    with open(name, "w", encoding="utf-8", newline="") as f:
+                        f.write(content)
+                git(wt, "add", BOARD, ARCHIVE)
+                git(wt, "commit", "-q", "-m", f"Agente: {len(ids)} tarea(s) hecha(s) al archivo")
+                if git(wt, "push", "-q", "origin", f"HEAD:refs/heads/{branch}", check=False).returncode == 0:
+                    log(f"{repo}: {len(ids)} tarea(s) hecha(s) archivadas")
+                    break
+                time.sleep(3)
+        except Exception as e:
+            log(f"{repo}: no he podido archivar las tareas hechas: {e}")
 
 
 def clean_questions(items):
@@ -1691,7 +1762,7 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
     created = []
     if new_tasks:
         def post(text):
-            out, ids = add_related_tasks(text, tid, new_tasks)
+            out, ids = add_related_tasks(text, tid, new_tasks, archived_ids(d, default))
             created[:] = ids
             return out
         try:
@@ -1990,7 +2061,7 @@ MODEL_GUIDE = GUIDE_START + """
 - **Opus**: solo cuando hace falta razonar mucho: diseño o arquitectura, bugs difíciles, refactors grandes, seguridad.
 - Subagentes: pasa `model: "haiku"` para explorar o buscar, `"sonnet"` para trabajo delegado normal; no lances subagentes para lo que se resuelve con pocas llamadas.
 - En una sesión interactiva no puedes cambiar tu propio modelo: si para la tarea pedida el de la sesión es claramente excesivo (Opus para algo trivial) o se queda corto, dilo en una línea al empezar (se cambia con `/model`).
-- El agente del PC Linux trabaja como una sesión de VS Code, con Opus por defecto (delegando en subagentes más baratos como aquí); un campo `model` en la tarea, puesto desde el tablero, fija otro.
+- El agente del PC Linux trabaja como una sesión de VS Code, con Sonnet por defecto; un campo `model` en la tarea, puesto desde el tablero, fija otro.
 
 ## Mandar una tarea al PC sin el tablero web
 
@@ -2307,6 +2378,7 @@ def main():
         return
     threading.Thread(target=live_publisher, args=(cfg,), daemon=True).start()
     publish_live(cfg, force=True)   # al arrancar no hay nada en marcha: que el tablero no muestre tareas fantasma
+    archived_on = ""                # día en que se archivaron las tareas hechas por última vez
     last_update, running = 0, {}    # running: repo -> hilo con su tarea
 
     def work(*hit):
@@ -2342,6 +2414,9 @@ def main():
                 running[hit[0]] = t
                 t.start()
                 continue
+        if not running and archived_on != today():
+            archived_on = today()
+            archive_boards(cfg)
         try:
             remind_pending(cfg)
         except Exception as e:

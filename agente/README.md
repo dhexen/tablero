@@ -34,9 +34,9 @@ Si falta alguna, el agente no falla: empieza una conversación nueva con la peti
 
 ## Modelos
 
-- Claude trabaja con `models.default` (Opus), como una sesión de VS Code. Dentro de la sesión delega en subagentes más baratos cuando le conviene, igual que en VS Code, siguiendo la pauta de modelos del `CLAUDE.md`.
+- Claude trabaja con `models.default` (Sonnet), como una sesión de VS Code. Dentro de la sesión delega en subagentes más baratos cuando le conviene, igual que en VS Code, siguiendo la pauta de modelos del `CLAUDE.md`.
 - Si en la ficha del tablero eliges un modelo a mano (campo `model`), ese hace la tarea. El modelo usado queda en `agent_model` y se ve en la tarjeta; el informe dice cuánto costó.
-- Un `config.json` con `"plan": "sonnet", "default": "sonnet"` (lo que traía el ejemplo antiguo) se toma como no elegido y usa Opus. `models.plan` ya no se usa: no hay fase de análisis.
+- `models.plan` ya no se usa: no hay fase de análisis. Las tareas empezadas con otro modelo lo conservan al retomarlas.
 - Al arrancar, el agente deja una pauta de modelos en el `CLAUDE.md` de la rama por defecto de cada repo, entre marcas `<!-- modelos: … -->`, para que también la sigan las sesiones que abres a mano. Si cambia la pauta en `agente.py`, se actualiza sola; lo que hay fuera de las marcas no lo toca. Para desactivarlo: `"model_guide": false`.
 
 ## Día a día

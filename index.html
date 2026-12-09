@@ -470,6 +470,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
 <script>
 "use strict";
 const BOARD_PATH = ".board/tasks.yaml";
+const ARCHIVE_PATH = ".board/hecho.yaml";   // tareas hechas hace días: las pasa aquí el agente y solo se consultan
 const LS_KEY = "tablero.config.v1";
 const STALE_DAYS = 14;      // «en curso» o «en revisión» sin tocar durante más de estos días
 const DONE_VISIBLE = 8;
@@ -572,6 +573,20 @@ async function fetchBoardText(repo, token) {
   if (res.status === 404) { const e = new Error(`No existe ${BOARD_PATH}, o el token no tiene acceso a este repo.`); e.missing = true; throw e; }
   if (res.status === 403 || res.status === 429) throw new Error("GitHub ha limitado las peticiones. Espera unos minutos y pulsa Actualizar.");
   throw new Error(`GitHub respondió con el error ${res.status}.`);
+}
+/* Archivo de tareas hechas: se relee como mucho cada 10 min. Sin archivo (404) es una lista vacía. */
+const archives = new Map();   // repo -> { at, tasks }
+async function loadArchive(repo, token, force) {
+  const had = archives.get(repo);
+  if (had && !force && Date.now() - had.at < 600000) return had.tasks;
+  let res;
+  try { res = await fetch(`https://api.github.com/repos/${repo}/contents/${ARCHIVE_PATH}`, { headers: ghHeaders(token, true), cache: "no-store" }); }
+  catch (_) { throw new Error("No se pudo conectar con GitHub. Revisa tu conexión."); }
+  if (!res.ok && res.status !== 404) throw new Error(`GitHub respondió con el error ${res.status} al leer ${ARCHIVE_PATH}.`);
+  const doc = res.ok ? jsyaml.load(await res.text()) : null;
+  const tasks = doc && Array.isArray(doc.tasks) ? doc.tasks.filter((t) => t && typeof t === "object") : [];
+  archives.set(repo, { at: Date.now(), tasks });
+  return tasks;
 }
 async function listMyRepos(token) {
   const all = [];
@@ -728,12 +743,12 @@ function nextTaskId(tasks) {
   for (const t of tasks) { const m = /^T-(\d+)$/i.exec(String(t && t.id != null ? t.id : "")); if (m) max = Math.max(max, Number(m[1])); }
   return `T-${String(max + 1).padStart(3, "0")}`;
 }
-function appendTask(text, fields) {
+function appendTask(text, fields, archived = []) {
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const doc = jsyaml.load(text);
   if (!doc || typeof doc !== "object") throw new Error("El tasks.yaml de este repo no tiene el formato esperado.");
   const before = Array.isArray(doc.tasks) ? doc.tasks.length : 0;
-  const id = nextTaskId(doc.tasks || []);
+  const id = nextTaskId([...(doc.tasks || []), ...archived]);
   const lines = text.split(/\r?\n/);
   if (lines.length && lines[lines.length - 1] === "") lines.pop();
   let ti = lines.findIndex((l) => /^tasks:\s*(\[\s*\])?\s*(#.*)?$/.test(l));
@@ -1127,8 +1142,9 @@ async function setTaskModel(repo, id, model) {
 async function createTask(repo, fields, prepared) {
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
-    if (prepared && prepared.length) fields = { ...fields, attachments: await uploadAttachments(repo, nextTaskId(jsyaml.load(text).tasks || []), prepared, "peticion") };
-    const { text: out, id } = appendTask(text, fields);
+    const archived = await loadArchive(repo, config.token, true);   // sus números no se repiten
+    if (prepared && prepared.length) fields = { ...fields, attachments: await uploadAttachments(repo, nextTaskId([...(jsyaml.load(text).tasks || []), ...archived]), prepared, "peticion") };
+    const { text: out, id } = appendTask(text, fields, archived);
     try {
       await putBoardFile(repo, config.token, out, sha, `Tablero: nueva tarea ${id} «${fields.title}»`);
       return { id, text: out };
@@ -1178,11 +1194,14 @@ function parseBoard(text, repo) {
   try { doc = jsyaml.load(text); } catch (e) { throw new Error("El YAML no es válido: " + String(e.message || e).split("\n")[0]); }
   if (!doc || typeof doc !== "object" || !Array.isArray(doc.tasks)) throw new Error("Falta la lista «tasks» en el fichero.");
   let unknown = 0;
-  const tasks = doc.tasks.filter((t) => t && typeof t === "object" && t.title != null).map((t) => {
+  const alive = new Set(doc.tasks.map((t) => String(t && t.id)));
+  const old = ((archives.get(repo) || {}).tasks || []).filter((t) => !alive.has(String(t.id)));
+  const archived = new Set(old);
+  const tasks = [...doc.tasks, ...old].filter((t) => t && typeof t === "object" && t.title != null).map((t) => {
     let status = normStatus(t.status);
     if (!status) { unknown++; status = "pendiente"; }
     return {
-      repo, status,
+      repo, status, archived: archived.has(t),
       id: t.id != null ? String(t.id) : "",
       title: String(t.title),
       priority: fold(t.priority),
@@ -1260,7 +1279,10 @@ async function refresh() {
   state.demo = false; state.loading = true; renderTop();
   const usage = loadUsage();
   const results = await pool(config.repos, 6, async (repo) => {
-    try { return { ok: true, project: parseBoard(await fetchBoardText(repo, config.token), repo) }; }
+    try {
+      const [text] = await Promise.all([fetchBoardText(repo, config.token), loadArchive(repo, config.token).catch((e) => console.warn(repo, e))]);
+      return { ok: true, project: parseBoard(text, repo) };
+    }
     catch (e) { return { ok: false, repo, msg: e.message, fatal: !!e.fatal }; }
   });
   state.projects = results.filter((r) => r.ok).map((r) => r.project);
@@ -1401,7 +1423,7 @@ function card(t) {
   /* Toda la tarjeta abre la ficha con el ratón; para teclado y lectores de
      pantalla el punto de entrada es el título, que es un botón. Los clics en
      enlaces y en los desplegables de la tarjeta no la abren. */
-  const canMove = !state.demo && !!t.id;
+  const canMove = !state.demo && !!t.id && !t.archived;
   return h("article", { class: "card clickable", draggable: canMove ? "true" : null,
       ondragstart: canMove ? (e) => { drag = { repo: t.repo, id: t.id, from: t.status }; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", `${t.repo} ${t.id}`); e.currentTarget.classList.add("dragging"); } : null,
       ondragend: canMove ? (e) => { drag = null; e.currentTarget.classList.remove("dragging"); document.querySelectorAll(".col.drop").forEach((c) => c.classList.remove("drop")); } : null,
@@ -1730,24 +1752,25 @@ function openTask(t) {
       t.updated && h("span", null, `actualizada ${ago(t.updated)} (${t.updated.toLocaleDateString("es-ES")})`)),
     h("div", { class: "task-cols" },
     h("div", { class: "task-main" },
-    t.agent === "esperando" && !state.demo ? answerForm(t) : null,
+    t.agent === "esperando" && !state.demo && !t.archived ? answerForm(t) : null,
     t.agent === "trabajando" ? liveBlock(t) : null,
     t.agentNotes || t.pr || (t.prOthers || []).length ? section("Charla con el PC", [t.agentNotes ? chatThread(t.agentNotes) : null,
       t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null,
       ...(t.prOthers || []).map((u) => h("p", null, h("a", { href: u, target: "_blank", rel: "noopener" },
         `Ver el pull request en ${u.split("/")[4]} (se fusiona también al pasarla a Hecho)`)))]) : null,
-    !state.demo && t.id && t.agent === "error" ? errorOptions(t) : null,
-    !state.demo && t.id && t.status === "revision" && t.agent !== "error" && (t.pr || t.agentBranch) ? changesForm(t) : null),
+    !state.demo && t.id && !t.archived && t.agent === "error" ? errorOptions(t) : null,
+    !state.demo && t.id && !t.archived && t.status === "revision" && t.agent !== "error" && (t.pr || t.agentBranch) ? changesForm(t) : null),
     h("aside", { class: "task-side" },
     section("Qué se pidió", t.description ? h("p", null, t.description) : missing("Sin descripción. Añade «description» a la tarea en .board/tasks.yaml.")),
     section("Por qué", t.why ? h("p", null, t.why) : missing("No consta el motivo.")),
     subs.length ? section("Subtareas", [h("div", { class: "subsum" }, subtaskSummary(subs, done, openDecisions)), h("div", { class: "subs" }, subtaskList(subs))]) : null,
+    t.archived ? section("Archivada", h("p", null, "Hecha hace días y guardada en .board/hecho.yaml. Para retomarla, crea una tarea nueva.")) : null,
     t.notes ? section("Notas", h("p", null, t.notes)) : null,
     t.attachments && t.attachments.length ? section("Adjuntos", h("div", { class: "files" }, t.attachments.map((a) => attachmentView(t.repo, a)))) : null,
     t.agentRequest ? section("Cambios que has pedido", h("p", null, t.agentRequest)) : null,
-    !state.demo && t.id ? section("Modelo para el PC", h("select", { class: "model", "aria-label": "Modelo para el PC",
+    !state.demo && t.id && !t.archived ? section("Modelo para el PC", h("select", { class: "model", "aria-label": "Modelo para el PC",
       onchange: (e) => doSetModel(t.repo, t.id, e.target.value) }, modelOptions().map((o) => { if (o.value === t.model) o.selected = true; return o; }))) : null,
-    !state.demo && t.id ? section("Mover a", h("div", { class: "move" }, STATUSES.filter((s) => s.key !== t.status).map((s) =>
+    !state.demo && t.id && !t.archived ? section("Mover a", h("div", { class: "move" }, STATUSES.filter((s) => s.key !== t.status).map((s) =>
       h("button", { class: "btn go", type: "button", style: `--sc:var(--s-${s.key})`, onclick: () => { closeTask(); doMove(t.repo, t.id, s.key); } },
         s.key === "en_curso" ? (t.agent === "error" ? "En curso · empezar de cero" : "En curso · lanzar en el PC") : s.label)))) : null))));
   const dlg = $("task-dlg");
@@ -2104,7 +2127,7 @@ const NEW_CLAUDE_MD = (name) => `# ${name}
 
 El estado del proyecto vive en \`.board/tasks.yaml\`. Es la única fuente de verdad sobre qué está hecho, a medias, pendiente o por revisar.
 
-- Al empezar una sesión, haz \`git pull\` y lee \`.board/tasks.yaml\` antes de proponer trabajo.
+- Al empezar una sesión, haz \`git pull\` (puede haberse trabajado desde otro PC). No leas \`.board/tasks.yaml\` entero, que pesa mucho: saca la lista con \`grep -nE '^ *- id:|^ {2,4}(title|status):' .board/tasks.yaml\` y abre solo el bloque de la tarea que toque. Las tareas hechas hace días están en \`.board/hecho.yaml\`: búscalas ahí con grep si hacen falta, y cuéntalas al elegir el siguiente \`id\` libre.
 - Al empezar una tarea, ponla en \`status: en_curso\`, con commit y push en ese momento.
 - Cada tarea lleva \`description\` y \`why\`. Al terminar de implementar, ponla en \`status: revision\`, no en \`hecho\`.
 - Estados válidos: \`pendiente\`, \`en_curso\`, \`revision\`, \`hecho\`. Actualiza \`updated\` en cada cambio.
