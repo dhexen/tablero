@@ -16,8 +16,7 @@ Para volver a encenderlo cuando hay trabajo, sin depender del portátil:
    `AVISO_MIN` (12) min avisa al móvil por ntfy («El mini PC no se enciende»: si tiene el LED encendido está colgado,
    botón 5 s y volver a pulsar) y a los `INSISTIR_MIN` (60) deja de insistir hasta la próxima señal. Cuando vuelve a
    responder lo dice también. Estado en `/tmp/despertar.pendiente`. Es por el 09/12/2026: el mini PC se colgó al
-   apagarse y las tareas esperaron dos horas sin que nadie se enterase (en el mini PC hay además un watchdog que lo
-   reinicia si pasa otra vez: `minipc/README.md` de `dhexen/test`).
+   apagarse y las tareas esperaron dos horas sin que nadie se enterase.
 
 ## IPs fijas
 
