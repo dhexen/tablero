@@ -519,6 +519,7 @@ tasks:
   - id: T-026
     title: "sin tokens"
     description: "Parece ser que cuando claude se queda sin tokens, el pc no se apaga. Esto se debería mirar, porque realmente no esta haciendo nada sino esperando a tener más tokens pero una vez llega la hora de tenerlos tampoco lo sabrá no? Creo que si se queda sin tokens es que deje la tarea en pendiente con problema como ahora y que se apage el pc como siempre"
-    status: pendiente
+    status: en_curso
     created: 2026-12-09
     updated: 2026-12-09
+    agent: cola
