@@ -1457,8 +1457,9 @@ def first_lines(text, n=4):
     return out + ("\n…" if len(lines) > n else "")
 
 
-def checkout_work_branch(d, base, tid, title, existing=None):
-    """Rama de trabajo: la que ya tenía la tarea (si se retoma tras preguntar) o una nueva desde la base."""
+def checkout_work_branch(d, base, tid, title, existing=None, start=None):
+    """Rama de trabajo: la que ya tenía la tarea (si se retoma tras preguntar) o una nueva desde la base (o desde
+    `start`, la rama de la tarea de la que sale si aún no está fusionada)."""
     if existing:
         if git(d, "rev-parse", "--verify", "-q", f"refs/heads/{existing}", check=False).returncode == 0:
             git(d, "checkout", "-q", "-f", existing)
@@ -1470,9 +1471,40 @@ def checkout_work_branch(d, base, tid, title, existing=None):
     branch = f"agente/{tid.lower()}-{slug(title)}"
     if git(d, "ls-remote", "--heads", "origin", branch).stdout.strip():
         branch += time.strftime("-%Y%m%d-%H%M")
-    git(d, "checkout", "-q", "-f", "-B", branch, f"origin/{base}")
+    git(d, "checkout", "-q", "-f", "-B", branch, start or f"origin/{base}")
     git(d, "clean", "-q", "-fd")
     return branch
+
+
+def parent_start(repo, d, default, tid):
+    """Si la tarea sale de otra (`related: T-x`, p. ej. las creadas en «tareas_nuevas») y esa tiene un pull request
+    abierto en este repo, la rama nueva sale de la suya: así parte de sus cambios aunque aún no estén fusionados.
+    Devuelve (punto de partida, texto para Claude, texto para el informe) o (None, "", "")."""
+    lines, blk = task_in(read_board(d, default) or "", tid)
+    rel = (get_field(lines, blk, "related") or "").strip()
+    if not rel or rel == tid:
+        return None, "", ""
+    try:
+        plines, pblk = task_in("\n".join(lines), rel)
+    except RuntimeError:
+        return None, "", ""
+    pr = get_field(plines, pblk, "pr") or ""
+    m = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)", pr)
+    if not m or m.group(1).lower() != repo.lower():
+        return None, "", ""
+    pbranch = open_pr_branch(pr)
+    if not pbranch or git(d, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{pbranch}", check=False).returncode:
+        return None, "", ""
+    return (f"origin/{pbranch}", PARENT_WORK.format(rel=rel, pr=pr, pbranch=pbranch),
+            PARENT_REPORT.format(rel=rel, pr=pr))
+
+
+def own_commits(d, base, branch):
+    """Commits de la rama que son de esta tarea: no están en la base ni en las ramas de otras tareas del agente
+    (si salió de la rama de otra tarea sin fusionar, los de esa no cuentan para abrir pull request)."""
+    others = [r for r in git(d, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/agente/").stdout.split()
+              if r != f"refs/remotes/origin/{branch}"]
+    return int(git(d, "rev-list", "--count", "HEAD", "--not", f"origin/{base}", *others).stdout.strip() or 0)
 
 
 def save_branch(d, base, tid, what, branch=None):
@@ -1539,6 +1571,16 @@ def open_pr_branch(pr):
              "-q", 'select(.state == "OPEN") | .headRefName'], check=False)
     return (p.stdout.strip() or None) if p.returncode == 0 else None
 
+
+PARENT_WORK = """
+
+Esta tarea sale de {rel}, cuyo pull request ({pr}) aún no está fusionado. Para que partas de sus cambios, tu rama
+sale de la suya ({pbranch}) y no de la rama base: lo que veas de {rel} en git log ya está hecho, no lo rehagas."""
+
+PARENT_REPORT = """
+
+Esta rama sale de la de {rel} ({pr}), que aún no estaba fusionada, así que este pull request lleva también sus
+cambios. Si lo fusionas antes que el de {rel}, entran los dos y el de {rel} queda fusionado solo."""
 
 PRIOR_WORK = """
 
@@ -1623,7 +1665,7 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
         others, other_prs = [], []
     if others:
         report += "\n\nCambios en otros repos (los ha subido el agente):\n" + "\n".join(others)
-    ahead = save_branch(d, base, tid, "cambios sin commit", branch)
+    ahead = save_branch(d, base, tid, "cambios sin commit", branch) and own_commits(d, base, branch)
     pr = None
     if ahead:
         git(d, "push", "-q", "-u", "origin", branch)
@@ -1759,7 +1801,15 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
     branch = None
     try:
         git(d, "fetch", "-q", "origin")
-        branch = checkout_work_branch(d, base, tid, title, work_branch if resuming else prior)
+        start, parent_note, parent_report = None, "", ""
+        if not resuming and not prior and base == default:
+            try:
+                start, parent_note, parent_report = parent_start(repo, d, default, tid)
+            except Exception as e:
+                log(f"{repo} {tid}: no he podido mirar la tarea de la que sale: {e}")
+        branch = checkout_work_branch(d, base, tid, title, work_branch if resuming else prior, start=start)
+        if start:
+            log(f"{repo} {tid}: sale de una tarea sin fusionar; empiezo desde {start}")
         if prior and branch == prior:
             log(f"{repo} {tid}: tiene un pull request abierto; sigo en su rama {branch}")
         git_exclude(d, PROGRESS_FILE)
@@ -1779,6 +1829,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             attach = ""
         if prior and branch == prior:
             attach += PRIOR_WORK.format(branch=branch, base=base)
+        attach += parent_note
         manual = pick_model(cfg, fields.get("model"))   # fijado a mano desde el tablero: manda
         if not resuming:   # como escribir la tarea en VS Code: una sesión, sin fases
             model = manual or pick_model(cfg, cfg["models"]["default"])
@@ -1831,6 +1882,8 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         if r["ok"] and questions:
             return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions, [],
                                     report, model, use)
+        if parent_report:
+            report = (report or "Claude terminó sin informe.") + parent_report
         finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report or "Claude terminó sin informe.",
                clean_subtasks(data.get("subtareas")), use, model, session, learned=data,
                new_tasks=clean_new_tasks(data.get("tareas_nuevas")))

@@ -841,6 +841,25 @@ function setTaskFields(text, id, changes) {
     throw new Error(`No he sabido cambiar ${id} sin estropear el tasks.yaml; no he guardado nada.`);
   return out;
 }
+/* Las subtareas «Ampliado en T-x: …» (las añade el agente al crear tareas relacionadas) solo apuntan a otra tarea:
+   se dan por hechas cuando esa tarea está en Hecho. Se repasan en cada movimiento, así se cierran también las viejas. */
+function closeExtendedSubtasks(text) {
+  const tasks = (jsyaml.load(text).tasks || []).filter((t) => t && typeof t === "object");
+  const done = new Set(tasks.filter((t) => normStatus(t.status) === "hecho").map((t) => String(t.id)));
+  let out = text;
+  for (const t of tasks) {
+    if (!Array.isArray(t.subtasks)) continue;
+    let changed = false;
+    const subs = t.subtasks.filter((x) => x != null).map((x) => {
+      const s = typeof x === "object" ? { ...x } : { title: String(x) };
+      const m = /^Ampliado en ([^:\s]+):/.exec(String(s.title || ""));
+      if (m && done.has(m[1]) && fold(s.status) !== "hecho") { s.status = "hecho"; changed = true; }
+      return s;
+    });
+    if (changed) { try { out = setTaskFields(out, String(t.id), { subtasks: subs }); } catch (_) {} }
+  }
+  return out;
+}
 async function moveTask(repo, id, to, merged) {
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
@@ -857,7 +876,8 @@ async function moveTask(repo, id, to, merged) {
     else if (to !== "en_curso" && (agent === "cola" || agent === "esperando")) Object.assign(changes, { agent: null }, forget);   // sacarla de la cola
     if (merged) Object.assign(changes, { agent_session: null, agent_branch: null });
     if (from === to && !queued) return { text, queued, unchanged: true };
-    const out = setTaskFields(text, id, changes);
+    let out = setTaskFields(text, id, changes);
+    try { out = closeExtendedSubtasks(out); } catch (_) {}
     try {
       await putBoardFile(repo, config.token, out, sha, `Tablero: ${id} a ${to}${queued ? " (en cola para el PC)" : ""}`);
       return { text: out, queued, wasRunning: agent === "trabajando" };
