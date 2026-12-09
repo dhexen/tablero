@@ -1450,11 +1450,12 @@ function agentPill(t) {
   const a = AGENT_LABEL[t.agent];
   return a ? h("span", { class: `pill agent ${a[1]}` }, a[0]) : null;
 }
-/* Modelo de Claude con el que trabaja (o trabajará) el PC. «Automático» = lo elige el análisis de la tarea. */
+/* Modelo de Claude con el que trabaja (o trabajará) el PC. «Automático» = el del proyecto (.claude/settings.json). */
 const MODELS = [
   { key: "haiku", label: "Haiku", hint: "barato: cambios pequeños y mecánicos" },
   { key: "sonnet", label: "Sonnet", hint: "la mayoría de tareas" },
   { key: "opus", label: "Opus", hint: "caro: diseño, bugs difíciles, refactors grandes" },
+  { key: "opusplan", label: "Opus + Sonnet", hint: "Opus planifica y Sonnet ejecuta" },
 ];
 const modelLabel = (k) => (MODELS.find((m) => m.key === k) || { label: k }).label;
 /* ---------- Markdown del informe: tablas, código, listas, enlaces y gráficos ---------- */
@@ -1694,11 +1695,11 @@ function chatThread(raw) {
     older.length ? h("details", null, h("summary", null, `Mensajes anteriores (${older.length})`), older) : null);
 }
 function modelOptions() {
-  return [h("option", { value: "" }, "Automático (lo elige el PC según la tarea)"), ...MODELS.map((m) => h("option", { value: m.key }, `${m.label} · ${m.hint}`))];
+  return [h("option", { value: "" }, "Automático (el del proyecto)"), ...MODELS.map((m) => h("option", { value: m.key }, `${m.label} · ${m.hint}`))];
 }
 function modelPill(t) {
   if (t.model) return h("span", { class: "pill", title: "Modelo fijado a mano para el PC" }, modelLabel(t.model));
-  if (t.agentModel && t.agent) return h("span", { class: "pill", title: "Modelo que eligió el PC" }, modelLabel(t.agentModel));
+  if (t.agentModel && t.agent) return h("span", { class: "pill", title: "Modelo del proyecto" }, modelLabel(t.agentModel));
   return null;
 }
 function subtaskBlock(t) {
@@ -1747,7 +1748,7 @@ function openTask(t) {
         : t.priority ? h("span", { class: "pill" }, `prioridad ${t.priority}`) : null,
       t.area && h("span", { class: "pill" }, t.area),
       t.model ? h("span", { class: "pill" }, `modelo ${modelLabel(t.model)} (a mano)`)
-        : t.agentModel && t.agent ? h("span", { class: "pill" }, `modelo ${modelLabel(t.agentModel)} (elegido por el PC)`) : null,
+        : t.agentModel && t.agent ? h("span", { class: "pill" }, `modelo ${modelLabel(t.agentModel)} (del proyecto)`) : null,
       t.agentCost || t.agentTokens ? h("span", { class: "pill", title: COST_HELP }, `PC: ${money(t.agentCost)}${t.agentTokens ? ` · ${fmtTokens(t.agentTokens)} tokens` : ""}`) : null,
       t.updated && h("span", null, `actualizada ${ago(t.updated)} (${t.updated.toLocaleDateString("es-ES")})`)),
     h("div", { class: "task-cols" },

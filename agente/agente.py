@@ -56,8 +56,9 @@ DEFAULTS = {
     # {"rpg-books": "~/Documentos/proyecto/rol/rpg-books"} crea ese enlace junto a las copias del agente.
     "links": {},
     # Modelo con el que trabaja Claude (como el de una sesión de VS Code; dentro, Claude delega en subagentes más
-    # baratos cuando le conviene). Un campo `model` en la tarea, puesto desde el tablero, manda sobre este.
-    "models": {"default": "sonnet", "allowed": ["haiku", "sonnet", "opus"]},
+    # baratos cuando le conviene). Manda el campo `model` de la tarea (puesto desde el tablero); si no hay, el `model`
+    # del .claude/settings.json del proyecto; y si tampoco, este. Con «opusplan», Opus planifica y Sonnet ejecuta.
+    "models": {"default": "opusplan", "allowed": ["haiku", "sonnet", "opus", "opusplan"]},
     "model_guide": True,         # mantiene la pauta de modelos en el CLAUDE.md de cada repo (rama por defecto)
     # Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente). No hay lista de órdenes bloqueadas:
     # Claude puede hacer lo mismo que en VS Code. "claude_github": true le da además tus credenciales de GitHub.
@@ -164,9 +165,19 @@ def discover_repos(cfg):
 
 
 def pick_model(cfg, *wanted):
-    """Primer modelo de `wanted` que esté en la lista de permitidos («haiku», «sonnet», «opus»…)."""
+    """Primer modelo de `wanted` que esté en la lista de permitidos («haiku», «sonnet», «opus», «opusplan»…)."""
     allowed = [str(m).lower() for m in cfg["models"]["allowed"]]
     return next((m for m in (str(w or "").strip().lower() for w in wanted) if m in allowed), None)
+
+
+def project_model(d, base):
+    """`model` del .claude/settings.json del proyecto en su rama base, o None."""
+    try:
+        data = json.loads(subprocess.run(["git", "show", f"origin/{base}:.claude/settings.json"], cwd=d,
+                                         capture_output=True, encoding="utf-8", timeout=60).stdout)
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return None
+    return data.get("model") if isinstance(data, dict) else None
 
 
 def secrets_env():
@@ -532,6 +543,19 @@ tareas» del CLAUDE.md):
   sube esa rama y abre su pull request.
 - Si me dejas páginas HTML para ver (mockups, informes), dame su URL de vista previa de la rama:
   https://htmlpreview.github.io/?https://github.com/{repo}/blob/{branch}/<ruta>.html"""
+
+PLAN = """Primera fase: PLANIFICAR. Estás en modo plan: lee lo que haga falta y piensa bien, sin cambiar nada. Después, esta misma
+conversación seguirá con un modelo más sencillo que lo llevará a cabo, sin que nadie revise el plan.
+- Si la tarea pide cambios: termina con un plan concreto (qué archivos, qué cambios, cómo comprobarlo). Ajústalo al
+  tamaño de la tarea: si es trivial, bastan dos líneas.
+- Si pide un análisis, una explicación o propuestas: escribe ya la respuesta completa y definitiva.
+- Si necesitas que yo decida algo, di qué y con qué opciones."""
+
+EXECUTE = """Segunda fase: ya no estás en modo plan. Lleva a cabo lo que acabas de planificar. Si lo que se pedía era un
+análisis o propuestas, tu respuesta final es la que ya escribiste: repítela entera, sin resumirla. Si al ponerte ves que
+el plan falla en algo, corrígelo y cuéntalo al final.
+
+"""
 
 IMPLEMENT = """Cómo terminar:
 - Si te bloquea una decisión que solo puedo tomar yo, deja hecho y con commit lo que puedas y termina con el bloque
@@ -1261,9 +1285,13 @@ def steps_block():
     return (STEPS_SEP + "\n".join(reversed(keep))) if keep else ""
 
 
-def run_claude(cfg, d, prompt, session=None, model=None):
-    """Lanza Claude Code sin supervisión. Devuelve {ok, text, session, cost, tokens, out, cache, limits}."""
-    args = [cfg["claude"], "-p", prompt, "--output-format", "stream-json", "--verbose", *cfg.get("claude_args", [])]
+def run_claude(cfg, d, prompt, session=None, model=None, plan=False):
+    """Lanza Claude Code sin supervisión. Devuelve {ok, text, session, cost, tokens, out, cache, limits}.
+    Con `plan`, en modo plan: solo lee (y con «opusplan» es cuando trabaja Opus)."""
+    extra = list(cfg.get("claude_args", []))
+    if plan:   # saltarse los permisos anularía el modo plan
+        extra = [a for a in extra if a != "--dangerously-skip-permissions"] + ["--permission-mode", "plan"]
+    args = [cfg["claude"], "-p", prompt, "--output-format", "stream-json", "--verbose", *extra]
     if model:
         args += ["--model", model]
     if session:
@@ -1367,6 +1395,13 @@ def add_usage(use, r):
         use[k] += r.get(k) or 0
     if r.get("limits"):
         use["limits"] = r["limits"]
+
+
+def without_plan(r, plan):
+    """`r` sin lo gastado en el plan: al retomar una sesión, Claude informa del gasto acumulado desde su inicio."""
+    if not plan or r.get("session") != plan.get("session") or (r.get("cost") or 0) < (plan.get("cost") or 0):
+        return r
+    return {**r, **{k: max(0, (r.get(k) or 0) - (plan.get(k) or 0)) for k in ("cost", "tokens", "out", "cache")}}
 
 
 HISTORY_SEP = "\n\n---\n\n"
@@ -1910,7 +1945,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         attach += parent_note
         manual = pick_model(cfg, fields.get("model"))   # fijado a mano desde el tablero: manda
         if not resuming:   # como escribir la tarea en VS Code: una sesión, sin fases
-            model = manual or pick_model(cfg, cfg["models"]["default"])
+            model = manual or pick_model(cfg, project_model(d, base), cfg["models"]["default"])
             log(f"{repo} {tid}: empiezo con {model or 'el modelo por defecto'}" + (" (fijado a mano)" if manual else ""))
             prompt = RULES.format(block=for_claude(block_text), **fmt) + "\n\n" + IMPLEMENT + attach
         else:
@@ -1922,7 +1957,23 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                           + CHANGES_NEW.format(request=request) + IMPLEMENT + attach)
             else:
                 prompt = ANSWERED.format(tid=tid, block=current_block(d, default, tid)) + IMPLEMENT + attach
-        r = run_claude(cfg, d, prompt, session=session, model=model)
+        plan, r = None, None
+        if model == "opusplan" and not resuming:   # sin nadie delante Claude no puede entrar solo en modo plan
+            live_set(repo, tid, fase="planifica con Opus")
+            plan = run_claude(cfg, d, RULES.format(block=for_claude(block_text), **fmt) + "\n\n" + PLAN + attach,
+                              model=model, plan=True)
+            add_usage(use, plan)
+            log(f"{repo} {tid}: plan {'hecho' if plan['ok'] else 'con error'}")
+            if plan["ok"] and plan["session"]:
+                session, prompt = plan["session"], EXECUTE + IMPLEMENT + attach
+            elif not unfinished(plan, {}, d):   # parada desde el tablero o sin uso de la suscripción: no insisto
+                r = plan
+            live_set(repo, tid, fase="trabajando")
+        if r is None:
+            r = without_plan(run_claude(cfg, d, prompt, session=session, model=model), plan)
+        else:
+            plan = None   # ya está sumado
+            r = {**r, "cost": 0, "tokens": 0, "out": 0, "cache": 0}
         if not r["ok"] and session and (r.get("lost_session") or "no conversation found" in r["text"].lower()):
             add_usage(use, r)
             log(f"{repo} {tid}: no puedo retomar la sesión de Claude; empiezo una nueva con todo el contexto")
@@ -2061,7 +2112,7 @@ MODEL_GUIDE = GUIDE_START + """
 - **Opus**: solo cuando hace falta razonar mucho: diseño o arquitectura, bugs difíciles, refactors grandes, seguridad.
 - Subagentes: pasa `model: "haiku"` para explorar o buscar, `"sonnet"` para trabajo delegado normal; no lances subagentes para lo que se resuelve con pocas llamadas.
 - En una sesión interactiva no puedes cambiar tu propio modelo: si para la tarea pedida el de la sesión es claramente excesivo (Opus para algo trivial) o se queda corto, dilo en una línea al empezar (se cambia con `/model`).
-- El agente del PC Linux trabaja como una sesión de VS Code, con Sonnet por defecto; un campo `model` en la tarea, puesto desde el tablero, fija otro.
+- El agente del PC Linux trabaja como una sesión de VS Code, con el `model` del `.claude/settings.json` del proyecto (si no tiene, `opusplan`: Opus planifica y Sonnet ejecuta); un campo `model` en la tarea, puesto desde el tablero, fija otro.
 
 ## Mandar una tarea al PC sin el tablero web
 
