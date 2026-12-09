@@ -228,7 +228,7 @@ tasks:
     title: "Mini PC colgado al apagarse (no eran los tokens)"
     description: "El mini PC parecía no apagarse tras quedarse Claude sin tokens y no recogía tareas nuevas. Averiguar qué pasó, arreglarlo y evitar que vuelva a quedarse bloqueado sin que nadie se entere."
     why: "El 09/12 a las 12:55 T-035e se quedó sin uso de 5 h; desde entonces el mini PC no respondía y T-026/T-035e esperaron dos horas en cola."
-    status: revision
+    status: hecho
     priority: alta
     area: agente
     created: 2026-12-09
