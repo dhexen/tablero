@@ -501,3 +501,8 @@ tasks:
     agent_cost: 5.1324
     agent_tokens: 6695151
     agent_model: opus
+  - id: T-025
+    title: "Ordenacion"
+    description: "Las tareas deberian estar ordenadas diferente en cada columna asi que estaria bien poder seleccionar en que orden, numero de tarea, prioridad, fecha de creacion, ultima fecha de modificacion. \nY por defecto en pendientes por orden ascendente de peticiones, en curso por lo que esta en curso en este momento y si hay empate por orden de prioridad y luego por numero de tarea, en revision por fecha de ultima modificacion descendente, luego por prioridad y luego por numero de tarea, acadas por orden ultima modificacion descendente.\nEn todas, sobretodo pendientes y finalizadas tiene que existir un desplegable para poder ordenar"
+    status: pendiente
+    updated: 2026-12-09
