@@ -1,0 +1,294 @@
+# Tareas hechas hace días (las archiva el agente del tablero). Las vivas están en tasks.yaml.
+tasks:
+  - id: T-001
+    title: Tablero kanban que lee los tasks.yaml de cada repo
+    description: "Una página que reúne en cuatro columnas (pendiente, en curso, en revisión, hecho) las tareas de todos los proyectos, leyendo el .board/tasks.yaml de cada repo con la API de GitHub."
+    why: "Ver de un vistazo en qué estado está cada proyecto, como un Jira personal, sin depender de un servicio externo."
+    status: hecho
+    area: frontend
+    updated: 2026-12-05
+  - id: T-002
+    title: Mostrar subtareas y decisiones abiertas en las tarjetas
+    description: "Cada tarjeta enseña el progreso de sus subtareas (p. ej. 2/5) y una lista desplegable; las subtareas «Decidir: …» se marcan como decisión abierta."
+    why: "Algunas tareas tienen varios pasos o decisiones que tomar, y con solo el título no se veía qué faltaba."
+    status: hecho
+    area: frontend
+    notes: "Campo opcional `subtasks` en cada tarea (title, status o done, notes). Las que empiezan por «Decidir» salen marcadas. Probar con los repos reales."
+    updated: 2026-12-06
+    subtasks:
+      - title: Leer `subtasks` del YAML
+        status: hecho
+      - title: Barra de progreso y lista desplegable en la tarjeta
+        status: hecho
+      - title: Aviso de decisiones abiertas
+        status: hecho
+      - title: Revisarlo con los tableros reales
+        status: hecho
+  - id: T-003
+    title: Ficha de la tarea al pulsar la tarjeta
+    description: "Al pulsar una tarjeta se abre una ficha con qué se pidió (description), por qué (why), las subtareas con sus notas, las notas y el estado. Se cierra con Esc, con la X o pulsando fuera."
+    why: "Desde la tarjeta no se veía el contexto de la tarea; hace falta saber qué se pidió y por qué sin abrir el repo."
+    status: hecho
+    area: frontend
+    updated: 2026-12-06
+  - id: T-004
+    title: Crear tareas nuevas desde el tablero (también desde el móvil)
+    description: "Botón «Nueva tarea» en el tablero: eliges proyecto, escribes título, qué se pide, por qué y prioridad, y se añade como pendiente al .board/tasks.yaml de ese repo con un commit vía la API de GitHub."
+    why: "Apuntar ideas en cuanto se te ocurren, normalmente desde el móvil, sin abrir el repo ni un editor. Es además la base para poder mover tarjetas desde el tablero."
+    status: hecho
+    area: frontend
+    notes: "Necesita un token con «Contents: Read and write» (cámbialo en Configurar). La tarea se añade como texto al final de «tasks», sin reescribir el fichero, y se comprueba antes de subir; si el fichero cambió a la vez, reintenta hasta 3 veces. Probado con los tasks.yaml de todos los repos y desde el móvil."
+    updated: 2026-12-05
+    subtasks:
+      - title: Formulario de nueva tarea con selector de proyecto
+        status: hecho
+      - title: Escribir en tasks.yaml añadiendo texto sin reescribir el fichero
+        status: hecho
+      - title: Reintentar si el fichero cambió a la vez (conflicto de sha)
+        status: hecho
+      - title: Probarlo desde el móvil
+        status: hecho
+  - id: T-005
+    title: Mover tarjetas desde el tablero y que un PC Linux de casa trabaje solo en ellas
+    description: "Mover tareas entre columnas desde el tablero (arrastrando, o con botones en la ficha en el móvil). Al pasar una a «En curso» queda en cola; un servicio en el PC Linux (192.168.1.138) la recoge, abre VS Code, lanza Claude Code sin supervisión en una rama aparte, abre un pull request y la pasa a «En revisión»."
+    why: "Poder lanzar trabajo desde el móvil sin estar delante del ordenador, y encontrarlo hecho y listo para revisar."
+    status: hecho
+    area: agente
+    notes: "Instalado en el PC Linux y probado con una tarea real (T-006, PR #1). Claude usa un token de larga duración (claude setup-token) guardado en ~/.config/tablero-agente/secretos. Avisos por ntfy activos. VS Code desactivado (open_vscode: false)."
+    updated: 2026-12-05
+    subtasks:
+      - title: Mover tareas desde el tablero (arrastrar y botones en la ficha)
+        status: hecho
+      - title: Mostrar en la tarjeta el estado del PC y el enlace al pull request
+        status: hecho
+      - title: Agente para Linux que recoge tareas en cola y lanza Claude Code
+        status: hecho
+      - title: Instalador como servicio de systemd
+        status: hecho
+      - title: Instalarlo en el PC Linux y probar con una tarea real
+        status: hecho
+  - id: T-006
+    title: El agente analiza la tarea, la divide en subtareas y pregunta desde el tablero
+    description: "Antes de implementar, el agente analiza la petición y escribe las subtareas en la tarea. Si necesita decidir algo, deja preguntas «Decidir: …» con opciones, marca la tarea como esperando respuesta y avisa por ntfy; se responden desde la ficha del tablero y el agente retoma la misma sesión de Claude."
+    why: "Petición del usuario desde el móvil («mejoras»): ver el plan antes de que empiece y poder contestar las dudas de Claude sin estar delante del PC."
+    status: hecho
+    area: agente
+    notes: "Probado en local (Claude simulado y navegador simulado) y en el PC Linux con la tapa bajada y sin sesión: test T-002 preguntó el idioma, se respondió desde el móvil, retomó la misma sesión y abrió el PR #2 solo con SALUDO.md."
+    updated: 2026-12-06
+    subtasks:
+      - title: Averiguar por qué el agente no recogió la tarea tras reiniciar el PC
+        status: hecho
+        notes: "Sin sesión iniciada el llavero de GNOME está cerrado y gh no daba credenciales a git. Arreglado con GH_TOKEN en ~/.config/tablero-agente/secretos. Probado tras reiniciar, con la tapa bajada y sin sesión (test, PR #1)."
+      - title: Fase de análisis que escribe las subtareas en tasks.yaml
+        status: hecho
+      - title: Preguntas con opciones y estado «esperando tu respuesta»
+        status: hecho
+      - title: Responder desde la ficha del tablero y retomar la sesión de Claude
+        status: hecho
+      - title: Desplegable de proyecto sin proyecto preelegido
+        status: hecho
+      - title: Aviso por ntfy cuando el agente arranca (para saber que está vivo tras reiniciar)
+        status: hecho
+  - id: T-007
+    title: "Seguridad"
+    description: "Hay un problema que me preocupa y es la seguridad.\nEste tablero es publico y todo el mundo lo puede ver? Si es asi, se debería proteger con contraseña. Además si alguien accede al codigo puede ver que hay un envio ntfy y saber que suscripcion tiene? Si es así, debería estar oculto o encriptado y también me preocupa que el pc tenga permisos para todo como hemos dado, porque si alguien entra sin permiso podría borrar todos los proyectos, cierto?"
+    status: hecho
+    updated: 2026-12-06
+    agent: hecho
+    agent_notes: "06/12 06:13 · Terminado. He cubierto las cuatro preocupaciones de T-007. La protección de ramas solo funciona en `tablero`: GitHub solo deja proteger ramas de repos privados con GitHub Pro. Lo que de verdad protege tus proyectos es usar un token de GitHub sin el permiso Administration.\n\n**Qué he hecho**\n- **Claude trabaja sin credenciales de GitHub** (`agente/agente.py`). El agente sigue haciendo el push y el pull request, pero Claude ya no recibe `GH_TOKEN`, `NTFY_TOKEN` ni las claves SSH. `gh` le aparece sin sesión y git no tiene de dónde sacar contraseñas, así que solo puede hacer commits en su rama.\n- **Órdenes peligrosas bloqueadas** (`claude_deny`): `git push`, `gh`, `sudo`, `rm -rf /` o `~`, y leer `~/.config/tablero-agente`, `~/.ssh` o `~/.config/gh`. El bloqueo se mantiene aunque Claude vaya con `--dangerously-skip-permissions`. Si algún día hiciera falta devolverle el acceso, existe `\"claude_github\": true`.\n- **Script `agente/proteger-ramas.py`**: impide force-push y borrado en las ramas principales y en las ramas base, también para administradores. No obliga a usar pull requests, así que el tablero y el agente siguen funcionando. Tiene un modo `--probar` que no cambia nada.\n- **ntfy**: si guardas `NTFY_TOKEN` en `secretos`, el agente lo usa. Al arrancar y en `--comprobar` avisa si el tema es corto o fácil de adivinar. Tu tema nunca ha estado en el repo, ni en el historial.\n- **README**: una sección de seguridad en el README principal y otra en `agente/README.md`. Explican por qué nadie más puede crear o mover tareas ni lanzar al agente, qué se ve en un repo público, qué permisos debe tener el token y qué riesgos quedan.\n- `install.sh` deja `config.json` y `secretos` legibles solo por tu usuario.\n- `--comprobar` daba «gh sin sesión» aunque `GH_TOKEN` funcionaba. Ahora mira si `gh` accede de verdad a GitHub.\n\n**Qué he comprobado**\n- `agente.py --comprobar` en este PC da todo bien, también «Claude no puede hacer push a GitHub». Tras el arreglo de «gh sin sesión» no lo he repetido entero; esa comprobación nueva la he probado sola y funciona.\n- He lanzado Claude con la configuración real: los intentos de usar `gh` y de leer `~/.config/tablero-agente/config.json` quedaron bloqueados.\n- `proteger-ramas.py --probar` funciona. Protegería kanji-srs, tablero, test y washitsu, pero en cuanto pases los tres primeros a privados solo quedará `tablero`. No he aplicado la protección: la lanzas tú.\n- El proyecto no tiene tests.\n\n**Decisiones**\n- Siguiendo tus respuestas: sin contraseña en el tablero, y kanji-srs, test y washitsu pasan a privados con solo `tablero` público. El README lo explica.\n- He dejado fuera de la lista de bloqueo `curl` y `wget`, porque estorbarían el trabajo normal en los proyectos.\n- El bloqueo es un cinturón, no una jaula: Claude corre con tu usuario y un comando rebuscado podría saltárselo. Lo pone el README.\n\n**Lo que tienes que hacer tú**\n1. Pasar kanji-srs, test y washitsu a privados (en GitHub: Settings › Change visibility).\n2. Comprobar que el `GH_TOKEN` del PC es un token «fine-grained» que solo da acceso a esos repos, con estos permisos: Contents RW, Pull requests RW y Metadata R. Sin Administration y con caducidad. Si no, crea otro.\n3. Ejecutar `python3 agente/proteger-ramas.py` con tu sesión de `gh`. En este PC, el llavero de `gh` tiene un token caducado: haz antes `gh auth login`.\n4. Revisar si la lista `claude_deny` te parece bien.\n\n(Modelo: opus; coste aproximado: 1.20 USD)"
+    agent_model: opus
+    pr: "https://github.com/dhexen/tablero/pull/4"
+    subtasks:
+      - title: "Decidir: contraseña en el tablero"
+        status: hecho
+        answer: "No"
+      - title: "Decidir: repos públicos con tasks.yaml visible"
+        status: hecho
+        answer: "El unico repo publico sera tablero que pueden ver en tasks.yaml? Mi duda en seguridad es que puedan lanzar algo o poner una tarea y moverla una persona que no soy yo"
+      - title: "Claude sin GH_TOKEN y con órdenes destructivas bloqueadas"
+        status: hecho
+      - title: "Script que protege las ramas principales de force-push y borrado"
+        status: hecho
+      - title: "ntfy: token de acceso opcional y aviso si el tema es adivinable"
+        status: hecho
+      - title: "Sección de seguridad en el README (token limitado, riesgos)"
+        status: hecho
+      - title: "Decidir: ¿Cómo proteges el tablero con contraseña?"
+        status: hecho
+        notes: "La página es estática y pública: una contraseña solo sirve de verdad si cifra el token de GitHub guardado en el navegador, que es la llave de tus datos. Cifrarlo obliga a escribir la contraseña al abrir el tablero."
+        options: ["Cifrar el token con una contraseña que se pide al abrir el tablero (una vez por sesión del navegador)", "Cifrarlo, pero que la contraseña sea opcional (se activa en Configurar)", "No poner contraseña: basta con que el token esté solo en mis dispositivos"]
+        answer: "No poner contraseña: basta con que el token esté solo en mis dispositivos"
+      - title: "Decidir: ¿Qué hacemos con los repos públicos (tablero, kanji-srs, test, washitsu), donde cualquiera puede leer tasks.yaml en GitHub?"
+        status: hecho
+        notes: "La página del tablero no expone nada, pero en un repo público GitHub enseña tasks.yaml a cualquiera. Si tablero pasa a privado, GitHub Pages deja de servir la página salvo con GitHub Pro."
+        options: ["Aceptarlo: lo que hay en esas tareas no es sensible, solo documentarlo", "Pasar a privados kanji-srs, test y washitsu, y dejar público solo tablero", "Pasar todos a privados, también tablero (necesita GitHub Pro para seguir usando Pages, u otro alojamiento)"]
+        answer: "Pasar a privados kanji-srs, test y washitsu, y dejar público solo tablero"
+  - id: T-008
+    title: "Diferentes modelos"
+    description: "Me gustaría que en todos los proyectos se elija el modelo correcto para hacer cada tarea para no gastar tokens innecesarios."
+    status: hecho
+    updated: 2026-12-06
+    agent: hecho
+    agent_notes: "06/12 05:53 · Terminado. He hecho que cada tarea se trabaje con el modelo que necesita, más una pauta de modelos para las sesiones que abres a mano (lo que elegiste). Lo he probado con un Claude simulado y repos locales; con el Claude y el GitHub reales todavía no ha corrido.\n\n**Cómo elige el agente** (`agente/agente.py`)\n- **Análisis:** siempre con un modelo barato, Sonnet por defecto. Además del plan, propone con qué modelo implementar:\n  - Haiku para cambios pequeños y mecánicos.\n  - Sonnet para la mayoría.\n  - Opus solo para lo difícil: diseño, bugs complicados, refactors grandes, seguridad.\n- **Implementación:** usa el modelo propuesto, aunque la tarea se retome después de hacerte preguntas. Si fijas uno a mano en el tablero (campo `model`), manda el tuyo.\n- **Si el modelo propuesto no está permitido:** usa el de por defecto (Sonnet).\n- **Registro:** el modelo elegido queda anotado en la tarea (`agent_model`). El informe final dice qué modelo se usó y cuánto costó.\n- **Subagentes:** se le pide usar Haiku para buscar y explorar código.\n- **Configuración:** sin tocar nada usa lo de por defecto. Se puede cambiar con `models` en `config.json`.\n\n**Pauta en el CLAUDE.md de cada repo**\n- Cada vez que el agente arranca, comprueba la pauta en el `CLAUDE.md` de la rama principal de cada repo. Si falta o está desactualizada, la escribe y hace push. Si el repo no tiene `CLAUDE.md`, lo crea.\n- Va entre marcas `<!-- modelos: … -->`: si cambio la pauta en `agente.py` se actualiza sola, y lo que hay fuera de las marcas no se toca. Se desactiva con `\"model_guide\": false`.\n- Como no puede cambiar su propio modelo, en tus sesiones Claude te avisará en una línea si el modelo es excesivo o se queda corto (se cambia con `/model`).\n- Este PR ya la añade al `CLAUDE.md` de este repo, junto con los campos nuevos `agent_model` y `model`.\n\n**Tablero** (`index.html`)\n- La ficha y «Nueva tarea» tienen un desplegable «Modelo para el PC»: Automático, Haiku, Sonnet u Opus.\n- La tarjeta y la ficha muestran el modelo, y si lo eligió el PC o tú.\n\n**Qué he comprobado**\n- No hay tests ni build en el proyecto; el código compila sin errores (Python y JavaScript).\n- Con el Claude simulado:\n  - El análisis va con Sonnet y la implementación con el modelo propuesto (Haiku en la prueba).\n  - Un `model: opus` puesto a mano manda sobre la propuesta.\n  - Tras una pregunta, la sesión se retoma con el modelo guardado.\n  - La pauta se añade una sola vez y en el segundo arranque no hace nada.\n- Con js-yaml: guardar y quitar `model` en una tarea existente y crear una tarea nueva con `model` funcionan.\n\n**Qué deberías revisar**\n- Que te parezca bien que el agente haga push directo a la rama principal de todos tus repos con la pauta. Ocurrirá en cuanto llegue esta versión al PC, unos 10 minutos después de hacer merge.\n- En `grimorio-del-master` el agente trabaja desde la rama `multisistema-cthulhu`, que no tendrá la pauta hasta que la mezcles. La elección de modelo del agente funciona igual allí.\n- El texto de la pauta.\n- El desplegable en el móvil.\n\n(Coste aproximado: 1.33 USD)"
+    pr: "https://github.com/dhexen/tablero/pull/2"
+    subtasks:
+      - title: "Config de modelos en el agente (análisis, por defecto, permitidos)"
+        status: hecho
+      - title: "El análisis recomienda modelo y la implementación lo usa con --model"
+        status: hecho
+      - title: "Guardar agent_model en la tarea y respetar un model fijado a mano"
+        status: hecho
+      - title: "Pedir subagentes con Haiku para búsquedas y tareas mecánicas"
+        status: hecho
+      - title: "Selector de modelo en la ficha y en Nueva tarea; modelo usado en la tarjeta"
+        status: hecho
+      - title: "Modelo y coste en el informe; actualizar README y config de ejemplo"
+        status: hecho
+      - title: "Decidir: ¿Elegir modelo también en las sesiones que abres tú a mano, o solo en el agente del PC?"
+        status: hecho
+        notes: "El agente ya cubre todos los repos que tiene configurados. Si «todos los proyectos» incluye tus sesiones interactivas en otros PCs, hay que añadir una pauta en el CLAUDE.md o el settings de cada repo, y eso supone tocar todos los repos."
+        options: ["Solo en el agente del PC Linux", "Agente y además una pauta de modelos en el CLAUDE.md de cada repo", "Agente y además fijar un modelo por defecto en .claude/settings.json de cada repo"]
+        answer: "Agente y además una pauta de modelos en el CLAUDE.md de cada repo"
+  - id: T-009
+    title: "Añadir proyecto"
+    description: "Me gustaria añadir una nueva funcionalidad que sea \"añadir proyecto\", con esto quiero que se añada un nuevo proyecto en github y que el token cogiera ese proyecto para poder mostrarlo aqui en este tablero. Eso sería posible?"
+    why: "Si estoy fuera y se me ocurre alguna idea nueva de un proyecto, poder generar el proyecto y empezar a trabajar en el"
+    status: hecho
+    updated: 2026-12-06
+    agent: hecho
+    agent_model: sonnet
+    pr: "https://github.com/dhexen/tablero/pull/5"
+    agent_notes: "06/12 08:10 · Terminado. Ya hay un botón «+ Añadir proyecto» en el tablero que crea un repo nuevo en tu GitHub y lo añade a la lista de proyectos. Solo he comprobado que el JavaScript de `index.html` es sintácticamente válido (`node --check`). No lo he probado contra GitHub ni en el navegador.\n\n**Qué hace**\n- Abre un formulario con nombre, descripción, casilla de repo privado (marcada por defecto) y una primera tarea opcional.\n- Crea el repo con `POST /user/repos` y `auto_init`.\n- Sube un `.board/tasks.yaml` inicial, con la primera tarea como `T-001` si la escribiste, y un `CLAUDE.md` mínimo con las reglas del tablero.\n- Añade el repo a la configuración, la guarda y recarga el tablero.\n- Si GitHub responde 401, 403, 404 o 422, muestra un mensaje claro en el propio formulario.\n- He actualizado la ayuda del token en Configurar y el README.\n\n**Qué debes tener en cuenta**\n- Crear repos exige un token **clásico** con permiso `repo`. Un token «fine-grained» no puede crear repos en una cuenta personal.\n- Si usas un fine-grained limitado a repos concretos, tampoco vería el repo nuevo.\n- El `CLAUDE.md` que se sube es una versión reducida de este. No incluye la parte del agente del PC Linux. Habría que ampliarlo si quieres que los proyectos nuevos funcionen con el agente.\n\n**Qué deberías revisar**\n- Crear un repo de prueba desde el botón con un token clásico.\n- Que el repo nuevo aparece en el tablero.\n- Que el mensaje de error es el esperado si pruebas con un token fine-grained.\n\n(Modelo: sonnet; coste aproximado: 0.25 USD; tokens: 311 k (7 k de salida, 265 k leídos de caché))\nUso restante: 5 h 83 % (se renueva a las 10:00) · semana 94 % (se renueva el sábado a las 15:00)"
+    agent_cost: 0.2533
+    agent_tokens: 311488
+    subtasks:
+      - title: "Formulario «Añadir proyecto» en el tablero"
+        status: hecho
+      - title: "Crear repo en GitHub vía API con manejo de permisos"
+        status: hecho
+      - title: "Inicializar tasks.yaml y CLAUDE.md en el repo nuevo"
+        status: hecho
+      - title: "Añadir el repo a la configuración y recargar el tablero"
+        status: hecho
+      - title: "Documentar el requisito de token en README y ayuda"
+        status: hecho
+  - id: T-010
+    title: "Mejoras"
+    description: "Quiero que el menu de arriba se quede fijo aunque se haga scroll.\nProyectos y el box de buscar se tienen que ver siempre"
+    status: hecho
+    updated: 2026-12-06
+    agent: hecho
+    agent_model: sonnet
+    pr: "https://github.com/dhexen/tablero/pull/6"
+    agent_notes: "06/12 08:20 · Terminado. La cabecera, los proyectos y el buscador se quedan fijos arriba al hacer scroll. El cambio está en `index.html` y en el commit `c54e011`.\n\n**Qué he hecho**\n- He envuelto la cabecera (título y botones), el banner, la fila de proyectos y el buscador en un único contenedor `.sticky`.\n- El contenedor lleva `position:sticky; top:0`, fondo `var(--bg)` y una línea inferior. Va con `z-index:5`, por debajo del toast (10) y de los `<dialog>`, que van en la capa superior.\n- Ocupa todo el ancho de la ventana, y las tarjetas no se ven por debajo.\n- Para que no tape el contenido, tiene `max-height:55vh` con scroll interno. Así, en pantallas pequeñas o con muchos proyectos, el tablero sigue visible.\n- Para el ancho completo he añadido la variable CSS `--px` en `.wrap`, con el mismo padding horizontal de antes.\n\n**Qué he comprobado**\n- Solo he revisado el HTML y el CSS resultantes con `git diff`.\n- No hay tests ni build en el proyecto, y no he abierto el tablero en un navegador.\n\n**Qué conviene revisar**\n- Abrir el tablero en el navegador. Hay que ver cómo queda la cabecera en móvil y con muchos proyectos, y si el límite de 55vh te parece bien.\n- Comprobar que en tema claro y oscuro se ve bien el borde inferior.\n\n(Modelo: sonnet; coste aproximado: 0.19 USD; tokens: 394 k (4 k de salida, 362 k leídos de caché))\nUso restante: 5 h 83 % (se renueva a las 10:00) · semana 94 % (se renueva el sábado a las 15:00)"
+    agent_cost: 0.1934
+    agent_tokens: 394214
+  - id: T-011
+    title: "Vista movil"
+    description: "En el movil la vista no se puede usar bien, el menu de arriba ocupa media pantalla y navegar es bastante dificil. Me gustaria un rediseño de la version movil para que se vieran las columnas se pendiente, en curso etc.. bien y sea usable."
+    why: "No es usable la version movil"
+    status: hecho
+    updated: 2026-12-06
+    agent: hecho
+    agent_model: sonnet
+    pr: "https://github.com/dhexen/tablero/pull/9"
+    agent_notes: "06/12 08:57 · Terminado. Ya terminé: los cambios están en un commit nuevo en la rama. Solo me falta contarte el resultado.\n\n**Qué he hecho (pantallas de 560 px o menos)**\n- **Iconos en la cabecera:** desaparece el menú «⋯». Los cuatro botones se ven siempre, como iconos de 44 px: ＋ nueva tarea (destacado), carpeta con + para añadir proyecto, ↻ actualizar (gira mientras carga) y ⚙ configurar. Cada uno conserva su `title` y su `aria-label`.\n- **Ficha de tarea:** ocupa casi toda la pantalla. La cabecera con la ✕ queda fija arriba al hacer scroll. La ✕ pasa a ser un círculo grande de 44 px. Antes estaba al principio del contenido y se perdía al bajar.\n- **Escritorio:** sin cambios. Los botones siguen con su texto.\n\n**Qué comprobé**\n- Hice capturas con Chrome headless a 390×844 usando los datos de ejemplo. Se ven bien los iconos, la lista de proyectos, el panel de uso (con valores de prueba) y la ficha con la ✕.\n- El JavaScript pasa `node --check`. No hay tests ni build.\n\n**Sobre «no he visto ningún cambio en la primera pantalla»**\n- Con el código de esta rama, la primera pantalla sí cambia: panel de uso, contadores por estado en cada proyecto y borde discontinuo en «Todos».\n- Lo más probable es que estuvieras viendo una versión anterior, porque la web publicada solo se actualiza al fusionar el pull request. Prueba también a recargar sin caché.\n- El panel de uso solo sale con GitHub conectado y un repo llamado `tablero` en la configuración. Con los datos de ejemplo no se muestra, igual que en escritorio.\n\n**Qué revisar**\n- Abre la versión publicada desde la rama o tras fusionar, en el móvil. Mira los iconos, la ✕ de la ficha y el panel de uso.\n- Los otros diálogos (Configurar, Nueva tarea, Añadir proyecto) siguen con sus botones «Cancelar». No les puse ✕.\n- La subtarea «Probar en viewport móvil y escritorio» la dejo pendiente: probé en móvil con capturas, pero no en un dispositivo real.\n\n(Modelo: sonnet; coste aproximado: 0.50 USD; tokens: 1,3 M (18 k de salida, 1,2 M leídos de caché))\nUso restante: 5 h 80 % (se renueva a las 10:00) · semana 94 % (se renueva el sábado a las 15:00)"
+    agent_cost: 1.2654
+    agent_tokens: 2789115
+    subtasks:
+      - title: "Cabecera compacta en móvil (menú ⋯, proyectos con scroll)"
+        status: hecho
+      - title: "Pestañas de estado: una columna a la vez en móvil"
+        status: hecho
+      - title: "Ajustes táctiles en tarjetas, ficha y diálogos"
+        status: hecho
+      - title: "Probar en viewport móvil y escritorio"
+        status: pendiente
+  - id: T-012
+    title: "Adjuntar archivos"
+    description: "Estaría bien poder tener la opción de poder adjuntar archivos ya sean de muestra para indicar que quiero hacer en la petición o adjuntar archivos como respuesta de una tarea en revisión."
+    status: hecho
+    updated: 2026-12-06
+    agent: hecho
+    agent_model: sonnet
+    pr: "https://github.com/dhexen/tablero/pull/10"
+    agent_notes: "06/12 11:40 · Terminado. **T-012: ya se pueden adjuntar archivos, pero no lo he probado con GitHub ni con el agente.** Lo único que he comprobado es que el script de `index.html` y `agente.py` compilan sin errores de sintaxis y que el YAML de ejemplo con la lista de adjuntos se lee bien. No hay tests ni build en el repo.\n\n**Qué hace**\n- **Tablero** (`index.html`):\n  - El formulario de nueva tarea tiene un campo «Archivos de muestra».\n  - «Pedir cambios al PC» tiene otro de «Archivos de respuesta».\n  - La ficha muestra una sección «Adjuntos» con enlace y miniatura si es imagen.\n  - Cada archivo pesa como máximo 5 MB.\n- **Dónde se guardan:** en `.board/adjuntos/<id>/` del repo, con el mismo token y el mismo permiso Contents: Read and write de siempre. La tarea los lista en `attachments`, cada uno con `name`, `path` y `from` (`peticion` o `respuesta`).\n- **Agente** (`agente.py`): antes de lanzar a Claude copia los adjuntos de la rama por defecto a `.agente-adjuntos/<id>/`. Esa carpeta se añade a `.git/info/exclude`, así que no acaba en los commits. Luego añade las rutas al prompt de análisis, implementación, respuestas y cambios pedidos.\n- **Documentación:** el campo nuevo está en `CLAUDE.md` y `README.md`. En `agente/README.md` no he añadido nada.\n\n**Decisiones que he tomado**\n- Los adjuntos van en el repo y no en un servicio externo, para no depender de nada más. En un repo público serían públicos (lo he anotado en `README.md`).\n- Subo el archivo antes de guardar `tasks.yaml`. Si el guardado falla por un conflicto y se reintenta, el archivo no se vuelve a subir. En ese caso un archivo puede quedar huérfano en una carpeta de id antigua.\n- No hay botón para adjuntar a una tarea ya existente sin pedir cambios.\n- Los archivos no se borran al acabar la tarea.\n\n**Qué conviene revisar**\n- Crear una tarea con un archivo de muestra y comprobar que el agente lo ve en `.agente-adjuntos/`.\n- Pedir cambios con una imagen en una tarea en `revision` y ver que se muestra en la ficha.\n- La miniatura de imágenes: se descarga con el token y puede fallar sin avisar.\n\nApuntado en el CLAUDE.md para las próximas tareas:\n- index.html carga js-yaml desde CDN y no hay node_modules: para probar el JS solo se puede hacer `node --check` sobre el script extraído, y para el YAML usar python3 con yaml.\n\n(Modelo: sonnet; coste aproximado: 0.47 USD; tokens: 832 k (15 k de salida, 755 k leídos de caché))\nUso restante: 5 h 89 % (se renueva a las 15:10) · semana 93 % (se renueva el sábado a las 15:00)"
+    agent_cost: 0.4744
+    agent_tokens: 831972
+    subtasks:
+      - title: "Definir campo attachments y carpeta .board/adjuntos"
+        status: hecho
+      - title: "Tablero: subir archivos en nueva tarea"
+        status: hecho
+      - title: "Tablero: adjuntar en revisión y pedir cambios"
+        status: hecho
+      - title: "Tablero: listar adjuntos en la ficha con vista previa"
+        status: hecho
+      - title: "Agente: pasar adjuntos a Claude en los prompts"
+        status: hecho
+      - title: "Documentar el campo en CLAUDE.md y READMEs"
+        status: hecho
+  - id: T-013
+    title: "Funcionamiento"
+    description: "Mi idea con este tablero es poder trabajar con el como si fuera un visual studio code pero en tarjetas como jira.\n\nCon esto quiero decir que cuando una tarea se complica más de la cuenta o tiene que lanzar algo o por ejemplo, la tarea T-001 de modelos que la estoy lanzando en visual studio code me esta haciendo muchisimas más cosas que la lanzada desde el tablero. Por ejemplo las charlas ted se ha ofrecido a buscarlas el, trabajarlas, hacer los test, etc.. es posible hacer esto aqui? O solo puedo hacer tareas sencillas?\n\nTambién he visto que pierdo toda la conversación anterior cuando hago una segunda o tercera consulta de la misma tarea. Y el formateo de esa charla también debería cambiar y tener un layout con mejor visibilidad"
+    status: hecho
+    updated: 2026-12-06
+    agent: hecho
+    agent_model: sonnet
+    pr: "https://github.com/dhexen/tablero/pull/12"
+    agent_notes: "Tú · 06/12 14:38\nla charla podría estar ordenada de más nueva a más antigua? Así veo las ultimas actualizaciones y no tengo que leerlo todo\n\n---\n\n06/12 14:38 · Terminado. La charla de la ficha ahora va de más nueva a más antigua. Solo he comprobado que el JS pasa `node --check`; no he abierto el tablero en el navegador.\n\n- **Orden:** el último mensaje sale arriba y destacado. Debajo queda «Mensajes anteriores (N)», plegado, también del más nuevo al más antiguo.\n- **`agent_notes`:** el fichero sigue guardando las entradas de antiguo a nuevo. Solo cambia cómo las pinta `chatThread` en `index.html`, así que el agente no se ve afectado.\n- **Docs:** he actualizado la descripción de la charla en `agente/README.md`.\n- **Revisar:** mira una tarea con varias entradas en la charla. Comprueba que lo último aparece arriba y que, al desplegar los anteriores, van en orden inverso.\n\n(Modelo: sonnet; coste aproximado: 0.10 USD; tokens: 182 k (2 k de salida, 164 k leídos de caché))\nUso restante: 5 h 85 % (se renueva a las 15:10) · semana 92 % (se renueva el sábado a las 15:00)\n\n---\n\nTú · 06/12 14:44\nMe gusta que esten plegados, pero debería estar debajo del ultimo comentario.\n\nAdemás me gustaría que cuando se pide alguna tarea por aqui, la ejecución use las mismas capacidades que si usara visual studio code directamente. No quiero que sea más simple, quiero que use todo el harness, skills, test, razonamiento, agentes, subagentes, resolución de problemas, etc.. etc.. como si usara visual code directamente.\n\n---\n\n06/12 14:44 · Terminado. Hecho lo segundo. Lo primero ya estaba como lo pides, así que no he tocado el código.\n\n- **Charla plegada:** en `chatThread` (`index.html`), el último mensaje va arriba y «Mensajes anteriores (N)» queda plegado justo debajo. Es el cambio del commit anterior, así que si lo ves al revés, probablemente tienes una versión antigua cacheada. Recarga con Ctrl+F5. No he abierto el tablero en el navegador para comprobarlo.\n- **Mismas capacidades que VS Code:** el agente ya lanzaba `claude -p` con `--dangerously-skip-permissions`. Eso carga el `CLAUDE.md` del repo, tus ajustes y skills de usuario, subagentes, web y tests. Lo que le recortaba eran los prompts. En `RULES` ahora le pido usar todo el arsenal: razonar a fondo, invocar skills, delegar en subagentes en paralelo, buscar en la web, diagnosticar los fallos en vez de rendirse y no entregar versiones recortadas. En `IMPLEMENT` quité el «no lances subagentes» y limité `haiku` a buscar o leer código. También le pido revisar su propio diff antes de acabar. `agente/README.md` lo explica.\n- **Lo que sigue limitado:** `claude_deny` (push, gh, sudo…) por seguridad, y el modelo. Lo elige el análisis, normalmente sonnet, salvo que fijes `model` en la tarea desde el tablero. Si quieres opus siempre, hay que poner ese campo. Es una decisión de coste que no he cambiado.\n- **Comprobado:** `agente.py` compila (`py_compile`). No he lanzado una tarea real, así que el efecto de los prompts nuevos no está visto en marcha.\n\n(Modelo: sonnet; coste aproximado: 0.21 USD; tokens: 442 k (5 k de salida, 408 k leídos de caché))\nUso restante: 5 h 84 % (se renueva a las 15:10) · semana 92 % (se renueva el sábado a las 15:00)\n\n---\n\nTú · 06/12 14:54\nQuiero varios cambios\n1) No quiero nada de claude_deny, quiero que desde aqui se pueda hacer lo mismo que desde vs code\n2) no me acaba de gustar el layout que se usa para dar la respuesta con - **xxx:** no es muy claro, me puedes generar 4 mockups de opciones para elegir?\n3) Al escribir aqui, si clicko sin querer fuera, me manda a la web y pierdo todo lo escrito aqui, esto no debería pasar.\n4) Te adjunto una captura de pantalla de una peticion que he mandado a vs code y puedes ver mi petición y luego las respuestas de claude con lo que va haciendo. No me interesa el codigo ni los bash que salen, sino la explicación de lo que va haciendo paso a paso. Me gustaria tenerlo aquí esto y luego un resumen de lo que se ha hecho, proximos pasos, decisiones...\n\n---\n\n06/12 14:54 · Terminado. Hecho todo menos elegir el layout del punto 2. No lo he implementado: necesito que me digas A, B, C o D. No he abierto el tablero en el navegador ni lanzado una tarea real. Solo he comprobado que `agente.py` compila y que el JS pasa `node --check`.\n\n1. **`claude_deny` eliminado.** Ya no está en `agente.py` ni en el README, y `--comprobar` ya no lo menciona. Claude va con `--dangerously-skip-permissions` y puede hacer lo mismo que en VS Code. Se mantiene que trabaje sin tus credenciales de GitHub: el push y el pull request los hace el agente, y el prompt le sigue diciendo que no los haga. Con `\"claude_github\": true` se las das; si quieres que sea el valor por defecto, dímelo. Si tu `config.json` del PC aún tiene `claude_deny`, ahora se ignora.\n\n2. **Mockups en `mockups/informe-layouts.html`.** Ábrelo en el navegador. Son cuatro opciones:\n   - **A:** secciones con título pequeño y listas.\n   - **B:** tabla de dos columnas, con la etiqueta a la izquierda.\n   - **C:** bloques de color según el tipo de contenido.\n   - **D:** una línea de estado arriba y el detalle en secciones plegables.\n\n   El prompt pide un resumen con qué se hizo, qué se comprobó, decisiones, próximos pasos y qué revisar. Cuando elijas, cambio cómo se pinta.\n\n3. **Clic fuera de la ficha.**\n   - Ya no se cierra si hay algo escrito (texto o una opción marcada).\n   - El clic tiene que empezar y acabar fuera, así que soltar fuera al seleccionar texto no cierra.\n   - Si pulsas Esc con texto escrito, pregunta antes de cerrar.\n\n4. **«Paso a paso» en la charla.**\n   - Mientras Claude trabaja, el agente guarda lo que va contando entre herramienta y herramienta, sin código ni salidas de órdenes.\n   - Al acabar o al preguntar, lo añade a la entrada de la charla tras una línea `::pasos::`. El prompt ahora le pide contar qué hace antes de cada paso importante.\n   - La ficha lo pinta como una lista con horas, desplegada en el último mensaje, y debajo una cabecera «Resumen» con el informe.\n   - Cada frase se recorta a 280 caracteres, y entran como mucho unos 6.000 caracteres por entrada, los más recientes. El tope del historial sube a 30.000.\n   - El paso a paso solo aparece en las tareas que se ejecuten a partir de ahora.\n\n(Modelo: sonnet; coste aproximado: 0.60 USD; tokens: 1,6 M (18 k de salida, 1,5 M leídos de caché))\nUso restante: 5 h 83 % (se renueva a las 15:10) · semana 92 % (se renueva el sábado a las 15:00)\n\n---\n\nTú · 06/12 15:01\nel punto 1) el claude_deny es para todos los proyectos que entren en el tablero, cierto? Quiero que esto sirva para todos\n2) Donde veo los mockups? No puedes subirlos como artifacts de claude y ponerme el link?\nAdemás, otra peticion\n- otra cosa es que cuando te voy pidiendo más cosas en una misma tarea, detectes las subtasks y las añadas y si una de las peticiones ves que es algo muy grande, que generes una task aparte relacionada a esta, del estilo T-001b o algo asi con todo lo pedido.\n\n---\n\n06/12 15:01 · Terminado. Hecho lo de las subtareas y las tareas relacionadas; lo de los mockups no he podido hacerlo como pedías. Solo he comprobado que `agente.py` compila y probado la función que crea las tareas relacionadas con un `tasks.yaml` de prueba. No he lanzado una tarea real ni abierto el tablero.\n\n1. **`claude_deny` y todos los proyectos.** Sí: la configuración del agente (`config.json`) es única para todos los repos del tablero. Al eliminarlo, el cambio vale para todos y no hay bloqueos por proyecto. Lo he dejado escrito en `agente/README.md`.\n\n2. **Mockups.** No puedo subirlos como artifacts de Claude porque no tengo una herramienta para publicarlos. Están en `mockups/informe-layouts.html` en esta rama. Puedes verlos de dos formas:\n   - **Tras fusionar el pull request:** el tablero está en GitHub Pages, así que deberían quedar en `https://dhexen.github.io/tablero/mockups/informe-layouts.html`. Esa URL la he deducido, no la he comprobado.\n   - **Antes de fusionar:** `https://htmlpreview.github.io/?https://github.com/dhexen/tablero/blob/agente/t-013-funcionamiento/mockups/informe-layouts.html`. Es un servicio de terceros que renderiza el HTML de GitHub.\n\n   Si prefieres, lo abres en local desde una copia de la rama. Sigo esperando que elijas A, B, C o D.\n\n3. **Subtareas nuevas y tareas relacionadas.**\n   - Cuando pides algo en una tarea, el prompt le dice a Claude que añada las cosas nuevas a `subtareas`.\n   - Si una petición es demasiado grande (varios días de trabajo o un proyecto en sí mismo), no la hace en esa tarea. La describe en un campo nuevo `tareas_nuevas` del JSON final, con `title`, `description` y `why`.\n   - El agente crea entonces una tarea `pendiente` con id `T-013b`, `T-013c`… y con `related: T-013`. La añade al final de `tasks.yaml` con un commit directo en la rama por defecto.\n   - En la tarea original queda una subtarea «Ampliado en T-013b: …» y el informe lo menciona.\n   - Máximo 3 tareas nuevas por ejecución.\n   - Si falla la creación, queda en el log y la tarea original termina igual.\n\n(Modelo: sonnet; coste aproximado: 0.79 USD; tokens: 2,2 M (25 k de salida, 2,0 M leídos de caché))\nUso restante: 5 h 82 % (se renueva a las 15:10) · semana 92 % (se renueva el sábado a las 15:00)\n\n---\n\nTú · 06/12 15:06\nMe gusta la D y para la proxima vez que te pide mockups, dame directamente la url antes de fusionar que es la que voy a usar para contestarte.\n\n---\n\n06/12 15:06 · Terminado. He implementado el layout D en la ficha y he cambiado las instrucciones para que, cuando pidas mockups, el agente te dé la URL directamente. No he abierto el tablero en el navegador. He comprobado que el JS pasa `node --check`, que `agente.py` compila y que el prompt se formatea bien con el repo y la rama. También he probado la función de pintado con un informe de ejemplo, en un entorno de prueba sin navegador.\n\n- **Layout D:** el último mensaje del PC se pinta con una primera línea de estado en negrita («Terminado.») y chips con el modelo y el coste. Debajo van las secciones plegables, con la primera abierta, y al final el uso restante en pequeño. El código está en `reportD` de `index.html`.\n  - Entiende `- **Título:** texto`, `**Título**` y `## Título`, así que los informes antiguos también se pintan así.\n  - Si un mensaje no tiene secciones, se enseña el texto tal cual.\n  - Los mensajes tuyos no cambian.\n- **Formato del informe:** el prompt ahora pide una primera frase de estado y luego secciones `**Hecho**`, `**Comprobado**`, `**Decisiones**`, `**Próximos pasos**` y `**Qué revisar**`, cada una con viñetas.\n- **Mockups:** el agente deja los mockups como HTML autocontenido en la rama y te da en el informe la URL de vista previa. Tiene esta forma: `https://htmlpreview.github.io/?https://github.com/{repo}/blob/{branch}/<ruta>.html`. Tras fusionar, te da también la de GitHub Pages si el repo la usa. Vale para todos los repos del tablero.\n- **Para esta tarea:** `https://htmlpreview.github.io/?https://github.com/dhexen/tablero/blob/agente/t-013-funcionamiento/mockups/informe-layouts.html`. No he comprobado que esa URL cargue. htmlpreview es un servicio de terceros, que tiene que poder leer la rama.\n\nPara revisar: abre una tarea con varios mensajes y mira que el último sale con el layout D, con chips y «Hecho» abierto.\n\n(Modelo: sonnet; coste aproximado: 0.94 USD; tokens: 2,7 M (30 k de salida, 2,6 M leídos de caché))\nUso restante: 5 h 82 % (se renueva a las 15:10) · semana 92 % (se renueva el sábado a las 15:00)"
+    agent_cost: 3.0006
+    agent_tokens: 7683364
+    attachments:
+      - name: Captura.PNG
+        path: ".board/adjuntos/T-013/mxbwgn1l0-Captura.PNG"
+        from: respuesta
+    subtasks:
+      - title: "Prompts con más autonomía (como en VS Code)"
+        status: hecho
+      - title: "Acumular el historial de informes en agent_notes"
+        status: hecho
+      - title: "Hilo de charla con burbujas en la ficha"
+        status: hecho
+      - title: "Documentar qué puede y qué no el agente"
+        status: hecho
+      - title: "Detectar subtareas y crear tareas relacionadas (T-013b)"
+        status: hecho
+      - title: "Informe del PC con el layout D y URL de mockups"
+        status: hecho
+  - id: T-014
+    title: "Mejora grafica"
+    description: "Quiero confirmar que el uso y el output de lanzar cosas por aqui es lo mismo que lanzarlas desde el vs code. Tanto a nivel de recursos como de explicacion de salida.\n\nSe podria ampliar el popup de la tarea al margen total de la pantalla para tener una vision mejor de la respuesta y sacarla con tablas, graficos o simple texto dependiendo de lo que sea necesario. Ademas la organizacion del output me gustaria mantenerla pero como el popup ocuparia toda la pantalla se podria rehacer  pero sobretodo quiero la misma potencia y las mismas habilidades que usando vs code y el mismo output con sus explicaciones"
+    why: "Me da la sensacion de que no tengo la misma potencia del agente y que el output es muy pobre en comparacion con vscode"
+    status: hecho
+    updated: 2026-12-06
+    agent: hecho
+    agent_model: sonnet
+    pr: "https://github.com/dhexen/tablero/pull/13"
+    agent_notes: "06/12 16:14 · Terminado. Terminado. La ficha ocupa ahora toda la pantalla y el informe del PC se pinta en Markdown completo, con tablas, código y gráficos. En el análisis de recursos vi que el agente ya lanzaba Claude con los mismos permisos que VS Code. La pobreza del output venía del prompt y del renderizador, y eso es lo que he cambiado. Las pruebas son capturas de Chrome sobre una página con informes de ejemplo; no he lanzado ninguna tarea real en el PC.\n\n**Hecho**\n- **Prompt:** el informe final ya no se pide «breve». Ahora se pide con las mismas explicaciones que en VS Code, y se le dice que puede usar tablas, bloques de código y gráficos.\n- **Límites de longitud:** los informes pasan de 4.000 a 16.000 caracteres y el «Paso a paso» a 12.000, con hasta 700 caracteres por frase (antes 280). La charla acumulada sube de 30.000 a 60.000.\n- **Renderizador Markdown** (`index.html`): lo escribí a mano, sin librerías. Entiende tablas, bloques de código, listas anidadas, citas, negritas, cursivas, código en línea y enlaces. Todo se construye con nodos de texto, así que un informe no puede inyectar HTML.\n- **Secciones del informe:** `- **Título:**` solo cuenta como sección con títulos de informe (Hecho, Comprobado, Decisiones…). Antes cualquier viñeta con negrita rompía el informe en trozos.\n- **Gráficos:** un bloque ` ```chart ` con JSON se dibuja como barras o líneas en SVG, con leyenda, tooltips y «Ver como tabla». Admite hasta 4 series, con los colores de la skill `dataviz` (con modo oscuro). Si el JSON es inválido se muestra como código.\n- **Ficha a pantalla completa:** la charla con el PC va a la izquierda y ocupa casi todo el ancho. A la derecha va un lateral con lo que se pidió, el motivo, las subtareas, el modelo y «Mover a». En pantallas estrechas pasa a una sola columna, y la cabecera con la ✕ queda fija arriba.\n- **README del agente:** documenta el formato nuevo y las diferencias reales con VS Code. Esas diferencias son que nadie contesta a mitad de tarea, el corte por tiempo y la falta de contexto del editor.\n\n**Comprobado**\n- `node --check` del script y `py_compile` de `agente.py` pasan.\n- Hice capturas con Chrome headless en escritorio (1500 px) y en móvil (420 px). Salieron bien la tabla, el código, los dos gráficos, las listas anidadas y el HTML escapado.\n- También salió bien un informe cortado a mitad de un bloque de código y un gráfico con JSON roto.\n- Un informe largo con comillas, tablas y bloques de código sobrevive a `set_fields` y se lee idéntico con `yaml`.\n- Capturé un bug que habría colgado el tablero: `mdInline` es recursiva y compartía una regex global. Está corregido y probado.\n\n**Decisiones**\n- Cap de 4 series por gráfico, porque son las que el validador de la skill acepta por pares adyacentes. Más series deberían ir en otra tabla o gráfico.\n- No he creado tareas aparte. Dejo fuera una página de «mockups»: no pediste elegir entre opciones.\n\n**Próximos pasos**\n- El agente se actualiza solo con `git pull`. Cuando se fusione, la primera tarea real mostrará si Claude aprovecha tablas y gráficos con el prompt nuevo. Si se queda corto, se afina el texto del prompt.\n\n**Qué revisar**\n- Abre una tarea en `revision` con informe y mira la ficha a pantalla completa. Si prefieres otro reparto de columnas, está en `.task-cols` del CSS.\n- Pide cambios a una tarea real y compara la profundidad del informe con lo que te daría VS Code.\n\nApuntado en el CLAUDE.md para las próximas tareas:\n- Para probar index.html en un navegador sin red: copiarlo quitando los <link> de fuentes y el <script> de js-yaml del CDN, inyectar un openTask(...) con una tarea falsa y lanzar `timeout 40 google-chrome --headless=new --no-sandbox --user-data-dir=<dir nuevo> --screenshot=...`; con los enlaces extern\n\n(Modelo: sonnet; coste aproximado: 0.98 USD; tokens: 2,5 M (33 k de salida, 2,3 M leídos de caché))\nUso restante: 5 h 33 % (se renueva a las 20:30) · semana 94 % (se renueva el sábado a las 15:00)\n::pasos::\n16:05 Voy a leer el código del agente y del tablero antes de proponer el plan.\n16:05 **Análisis** - **Recursos:** el agente ya lanza `claude -p` con `--dangerously-skip-permissions`. Eso carga el CLAUDE.md, los ajustes de usuario, las skills y los subagentes, igual que VS Code. La potencia es la misma. Lo que empobrece el resultado es lo que viene después. - **Sa\n16:13 Empiezo por los prompts del agente y por el CSS de la ficha.\n16:13 Edito el agente: prompt del informe final, límites de longitud y narración.\n16:13 Escribo el renderizador Markdown, los gráficos SVG y el nuevo `reportD`.\n16:13 Chrome se cuelga, seguramente por las fuentes y el CDN externos. Quito esos enlaces de la copia de prueba y lanzo la captura con un límite de tiempo.\n16:13 Falta el ancho completo en el mensaje, y la tabla no sale porque el separador `:-:` tiene un solo guion. Corrijo ambas cosas.\n16:13 El renderizado funciona: tabla, código, gráficos y HTML escapado. Ajusto el ancho de los gráficos y pruebo el móvil con un informe cortado a mitad de un bloque y un gráfico con JSON roto.\n16:13 Móvil e informe cortado se ven bien. Ahora actualizo el README del agente, comprobando antes de qué manera lanza Claude.\n16:13 Compruebo que un informe largo, con tablas y bloques de código, sobrevive a la escritura del YAML y se lee igual con `yaml`.\n16:13 Terminado. La ficha ocupa ahora toda la pantalla y el informe del PC se pinta en Markdown completo, con tablas, código y gráficos. En el análisis de recursos vi que el agente ya lanzaba Claude con los mismos permisos que VS Code. La pobreza del output venía del prompt y del rende"
+    agent_cost: 0.9785
+    agent_tokens: 2459714
+    subtasks:
+      - title: "Prompts del agente: informe completo en Markdown"
+        status: hecho
+      - title: "Renderizador Markdown con tablas y código"
+        status: hecho
+      - title: "Gráficos SVG desde bloques chart"
+        status: hecho
+      - title: "Ficha a pantalla completa con nuevo layout"
+        status: hecho
+      - title: "Paso a paso más completo y README"
+        status: hecho
+      - title: "Probar con informe largo y revisar el diff"
+        status: hecho
+  - id: T-015
+    title: "Mejoras popup"
+    description: "Los popup ahora de las tareas ocupan todo el ancho, pero creo que seria mejor que ocupen lo de antes y que tenga un botón para expandir y entonces ahi si que expandan todo el ancho de pantalla"
+    status: hecho
+    updated: 2026-12-06
+    agent: hecho
+    agent_model: sonnet
+    pr: "https://github.com/dhexen/tablero/pull/14"
+    agent_notes: "06/12 17:16 · Terminado. Terminado. La ficha de tarea vuelve a abrirse con el ancho de antes (680 px como máximo). Tiene un botón «⤢ Expandir» que la lleva a todo el ancho de pantalla. El commit es `56dd672` y el cambio está solo en `index.html`.\n\n**Hecho**\n- `.task-dlg` vuelve a `width:min(680px,calc(100vw - 32px))` y `max-height:calc(100vh - 48px)`.\n- Hay un botón «⤢ Expandir» en la cabecera de la ficha, junto a la ✕. Al pulsarlo se añade la clase `expandido` al diálogo, que le da el tamaño de pantalla completa de la versión anterior. El botón pasa a «⤡ Reducir», con `aria-pressed` y `title` actualizados.\n- Las dos columnas (contenido y lateral) solo se usan al expandir y con ventana de más de 900 px. En el tamaño normal se apilan, porque 680 px no dan para dos columnas.\n- Cada ficha que se abre empieza en tamaño normal, aunque la anterior se hubiera dejado expandida.\n- En móvil (≤560 px) la ficha sigue casi a pantalla completa, así que el botón Expandir se oculta.\n\n**Comprobado**\n- `node --check` sobre el script extraído de `index.html` pasa sin errores.\n- Con Chrome headless (1400×900), con una copia de la página sin recursos externos y una tarea de prueba:\n  - Tamaño normal: ficha centrada de unos 680 px, con «Expandir» y ✕ en la cabecera.\n  - Pulsando el botón por código: la ficha ocupa toda la pantalla, el botón dice «Reducir» y el lateral queda en la columna derecha.\n- No he probado en un móvil real, solo he leído el CSS (media query ≤560 px).\n- No hay tests ni build en el repo.\n\n**Decisiones**\n- No se recuerda la elección entre fichas. Lo más simple es reiniciar siempre al tamaño normal. Guardarla en `localStorage` sería un cambio pequeño si lo prefieres.\n- El apilado de columnas depende de la clase del diálogo y no de la media query de ventana. Así la ficha normal queda en una columna en un monitor ancho.\n\n**Qué revisar**\n- Abre una ficha con informe largo y subtareas, en tamaño normal y expandido. Mi prueba tenía poco contenido, así que la disposición con mucho contenido no la he visto.\n- Mira si el apilado en una columna en el tamaño normal te parece bien, o si prefieres otro orden de las secciones.\n\n(Modelo: sonnet; coste aproximado: 0.25 USD; tokens: 374 k (5 k de salida, 327 k leídos de caché))\nUso restante: 5 h 25 % (se renueva a las 20:30) · semana 94 % (se renueva el sábado a las 15:00)\n::pasos::\n17:15 Tarea sencilla, no hace falta dividirla. Es un cambio acotado en `index.html`. **Plan** - Volver al tamaño anterior del popup (`.task-dlg{width:min(680px,calc(100vw - 32px));max-height:calc(100vh - 48px)}`). Antes eran 680px de ancho. Se mantiene el comportamiento actual en móvil (≤560px, casi pantalla completa). - Añadir un botón «⤢ Expandir» junto al «✕» en la cabecera de la ficha (`.task .head`, `index.html:1570`). Alterna una clase `expandido` en el `<dialog>`, con el ancho de pantalla actual (`calc(100vw - 32px)` por `calc(100vh - 32px)`). Cambia a «⤡ Reducir», con `aria-pressed` y `aria-label`. - El diseño en dos columnas (`.task-cols`) solo se ve bien al expandir. En el tamaño normal \n17:16 Ambos estados se ven bien (la columna vacía de la izquierda es de la ficha de prueba, que no tiene informe). Hago commit.\n17:16 Terminado. La ficha de tarea vuelve a abrirse con el ancho de antes (680 px como máximo). Tiene un botón «⤢ Expandir» que la lleva a todo el ancho de pantalla. El commit es `56dd672` y el cambio está solo en `index.html`. **Hecho** - `.task-dlg` vuelve a `width:min(680px,calc(100vw - 32px))` y `max-height:calc(100vh - 48px)`. - Hay un botón «⤢ Expandir» en la cabecera de la ficha, junto a la ✕. Al pulsarlo se añade la clase `expandido` al diálogo, que le da el tamaño de pantalla completa de la versión anterior. El botón pasa a «⤡ Reducir», con `aria-pressed` y `title` actualizados. - Las dos columnas (contenido y lateral) solo se usan al expandir y con ventana de más de 900 px. En el tamaño "
+    agent_cost: 0.2533
+    agent_tokens: 374190
