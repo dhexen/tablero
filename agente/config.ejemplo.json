@@ -10,9 +10,7 @@
     "dhexen/tokiotokioto-web",
     "dhexen/washitsu"
   ],
-  "bases": {
-    "dhexen/grimorio-del-master": "multisistema-cthulhu"
-  },
+  "bases": {},
   "workdir": "~/tablero-agente",
   "interval_seconds": 60,
   "timeout_minutes": 120,
