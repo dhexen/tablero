@@ -525,6 +525,11 @@ tareas» del CLAUDE.md):
 - No edites .board/tasks.yaml, no cambies de rama, no hagas push ni abras pull requests: lo hace el agente que te
   ha lanzado. Haz commits en esta rama.
 - Las subtareas «Decidir: …» con `answer` son decisiones que ya he tomado.
+- Si hay que cambiar otro repo que tiene copia junto a esta (`../<dueño>__<repo>`, p. ej. ../dhexen__modelos), no
+  cambies la rama de esa copia (otra tarea puede estar usándola): trabaja en un worktree con una rama que se llame
+  igual que esta, `git -C ../<dueño>__<repo> worktree add ../<dueño>__<repo>__{tid} -b {branch} origin/<su rama
+  principal>` (si la rama ya existe, sin `-b` ni lo último), y haz commits ahí. Tampoco ahí hagas push: el agente
+  sube esa rama y abre su pull request.
 - Si me dejas páginas HTML para ver (mockups, informes), dame su URL de vista previa de la rama:
   https://htmlpreview.github.io/?https://github.com/{repo}/blob/{branch}/<ruta>.html"""
 
@@ -1542,8 +1547,79 @@ Esta tarea ya tiene un pull request abierto con trabajo de ejecuciones anteriore
 informe anterior en `agent_notes`) y parte de ahí: no rehagas lo que ya está ni empieces de cero."""
 
 
+GITHUB_REMOTE_RE = re.compile(r"github\.com[:/]+([^/]+/[^/]+?)(?:\.git)?/?$")
+
+
+def sibling_repos(cfg, repo):
+    """Copias de los otros repos del agente junto a la de esta tarea: [(dueño/repo, carpeta)]. Solo clones de verdad
+    (no los enlaces de «links» ni los worktrees, que tienen .git como archivo) de repos que el agente conoce."""
+    base = os.path.join(cfg["workdir"], "repos")
+    known = {r.lower() for r in cfg["repos"]}
+    out = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for name in names:
+        sd = os.path.join(base, name)
+        if os.path.islink(sd) or not os.path.isdir(os.path.join(sd, ".git")):
+            continue
+        m = GITHUB_REMOTE_RE.search(git(sd, "remote", "get-url", "origin", check=False).stdout.strip())
+        if m and m.group(1).lower() != repo.lower() and m.group(1).lower() in known:
+            out.append((m.group(1), sd))
+    return out
+
+
+def publish_siblings(cfg, repo, tid, title, branch, report):
+    """Si Claude ha trabajado en la copia de otro repo con una rama del mismo nombre que la de la tarea (ver RULES),
+    la sube con las credenciales del agente y abre su pull request allí. Devuelve líneas para el informe."""
+    lines = []
+    for other, sd in sibling_repos(cfg, repo):
+        if git(sd, "rev-parse", "--verify", "-q", f"refs/heads/{branch}", check=False).returncode != 0:
+            continue
+        try:
+            # Lo que haya quedado sin commit en sus worktrees (o en la copia, si Claude cambió su rama) va en un commit.
+            wts, cur = [], None
+            for l in git(sd, "worktree", "list", "--porcelain").stdout.splitlines() + [""]:
+                if l.startswith("worktree "):
+                    cur = l[9:]
+                elif l == f"branch refs/heads/{branch}" and cur:
+                    wts.append(cur)
+            for wt in wts:
+                git(wt, "add", "-A")
+                if git(wt, "diff", "--cached", "--quiet", check=False).returncode != 0:
+                    git(wt, "commit", "-q", "-m", f"Agente: cambios sin commit de {repo} {tid}")
+            git(sd, "fetch", "-q", "origin")
+            obase = default_branch(sd)
+            ahead = int(git(sd, "rev-list", "--count", f"origin/{obase}..refs/heads/{branch}").stdout.strip() or 0)
+            if ahead:
+                git(sd, "push", "-q", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
+                body = (f"Cambios en {other} hechos desde la tarea {tid} de {repo} («{title}»).\n\n"
+                        f"Informe de la tarea:\n\n{report}")
+                url = create_pr(cfg, other, sd, obase, branch, f"{tid} ({repo.split('/')[1]}): {title}", body)
+                lines.append(f"- {other}: {ahead} commit(s) en la rama `{branch}`, pull request: {url}")
+            # La copia se deja libre: sin el worktree de la tarea y en su rama principal.
+            for wt in wts:
+                if os.path.realpath(wt) == os.path.realpath(sd):
+                    git(sd, "checkout", "-q", "-f", obase, check=False)
+                elif ahead:   # ya está en GitHub; si no había nada, se queda por si acaso
+                    git(sd, "worktree", "remove", "--force", wt, check=False)
+        except Exception as e:
+            log(f"{repo} {tid}: no he podido subir la rama {branch} de {other}: {e}")
+            lines.append(f"- {other}: no he podido subir la rama `{branch}` ({' '.join(str(e).split())[-300:]}). Está en {sd}; "
+                         f"súbela con `git -C {sd} push -u origin {branch}`.")
+    return lines
+
+
 def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, use, model=None, session=None,
            learned=None, new_tasks=None):
+    try:
+        others = publish_siblings(cfg, repo, tid, title, branch, report)
+    except Exception as e:
+        log(f"{repo} {tid}: no he podido mirar las copias de otros repos: {e}")
+        others = []
+    if others:
+        report += "\n\nCambios en otros repos (los ha subido el agente):\n" + "\n".join(others)
     ahead = save_branch(d, base, tid, "cambios sin commit", branch)
     pr = None
     if ahead:
