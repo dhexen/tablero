@@ -527,7 +527,7 @@ tasks:
     updated: 2026-12-09
     notes: "Causa: no fueron los tokens. Al quedarse sin uso, el agente dejó T-035e con error (bien) y a las 12:58 minipc-apagado-inactivo lo apagó como siempre. El apagado llegó hasta el final pero se colgó al cortar la corriente: LED encendido, sin red, sordo al WoL del NAS (14:45 y 15:03) y al botón. Primer cuelgue en 35 arranques; no queda rastro de la causa (el journal se para antes). Se apagó a mano con 5 s de botón a las 15:09.
 
-Arreglos: (1) mini PC (dhexen/test a7f1e92): watchdog iTCO_wdt, systemd lo alimenta (se reinicia solo si se congela) y queda armado hasta el corte de corriente (watchdog.stop_on_reboot=0 en GRUB, vale desde el próximo arranque): si el apagado se vuelve a colgar, a los 2 min se reinicia, recoge lo que haya y vuelve a apagarse. Antes de apagarse mira si el tablero puso tareas en cola hace menos de 10 min. (2) NAS: tras cada WoL comprueba con ping que el mini PC responde, repite el WoL y a los 12 min avisa por ntfy «El mini PC no se enciende». Aplicado y probado (aviso de prueba enviado).
+Arreglos: (1) mini PC (dhexen/test a7f1e92): watchdog iTCO_wdt, systemd lo alimenta (se reinicia solo si se congela) y queda armado hasta el corte de corriente (watchdog.stop_on_reboot=0 en GRUB, vale desde el próximo arranque): si el apagado se vuelve a colgar, a los 2 min se reinicia, recoge lo que haya y vuelve a apagarse. Antes de apagarse mira si el tablero puso tareas en cola hace menos de 10 min y exige que el agente haya confirmado hace poco la cola vacía; tmux o Claude sueltos solo lo retienen 4 h; espera a apt/dpkg. (3) Actualizaciones: minipc-actualizar las lanza tras cada arranque (antes no se refrescaba la lista de paquetes). (2) NAS: tras cada WoL comprueba con ping que el mini PC responde, repite el WoL y a los 12 min avisa por ntfy «El mini PC no se enciende». Aplicado y probado (aviso de prueba enviado).
 
 Lo que pedías de los tokens ya pasa así: la tarea queda con problema (con la hora de renovación en el informe) y el PC se apaga."
     subtasks:
@@ -538,8 +538,16 @@ Lo que pedías de los tokens ya pasa así: la tarea queda con problema (con la h
       - title: "NAS: repetir WoL y avisar por ntfy si el mini PC no responde"
         status: hecho
       - title: "Comprobar tras el próximo arranque que stop_on_reboot vale 0"
-        status: pendiente
-        notes: "cat /sys/module/watchdog/parameters/stop_on_reboot en el mini PC"
+        status: hecho
+        notes: "Reiniciado 09/12 15:25: vale 0. Al reiniciar se vio que iTCO_wdt no cargaba (lista negra de Ubuntu); ahora lo carga minipc-watchdog.service."
+      - title: "Cola vacía confirmada por el agente antes de apagar"
+        status: hecho
+        notes: "agente.py toca ~/.local/state/tablero-agente/sin-cola; el apagado exige que tenga menos de 5 min (máx. 2 h sin confirmar)."
+      - title: "tmux o Claude sueltos: retienen como mucho 4 h"
+        status: hecho
+      - title: "Actualizaciones de seguridad al arrancar (minipc-actualizar)"
+        status: hecho
+        notes: "La lista de paquetes no se refrescaba desde el 07/12. Instaladas el 09/12 (libc, dbus…); valen desde el próximo arranque."
       - title: "Decidir: probar que el watchdog reinicia la placa de verdad"
         status: pendiente
         notes: "Con el mini PC sin tareas, provocar que no se alimente el watchdog y ver que se reinicia solo en unos 2 min. Reinicia el equipo."
