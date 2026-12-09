@@ -22,6 +22,16 @@ Requisitos: `git` con permiso de push a tus repos, `python3`, `claude` con sesi�
 
 Para que Claude trabaje sin supervisión necesita un token de larga duración: ejecuta `claude setup-token` y guarda la línea `CLAUDE_CODE_OAUTH_TOKEN=…` en `~/.config/tablero-agente/secretos`.
 
+`install.sh` sube `cleanupPeriodDays` de Claude Code a 365 en `~/.claude/settings.json`: por defecto Claude Code borra las conversaciones que llevan 30 días sin tocarse, y sin ellas «Reintentar donde se quedó» y «Pedir cambios al PC» empiezan de cero.
+
+**Pasar el agente a otro PC.** Las conversaciones de Claude (`agent_session` de cada tarea) solo están en el PC donde se hicieron, en `~/.claude/projects/`. Al cambiar de PC, cópialas con el mismo usuario y la misma ruta de los repos (Claude busca la conversación por la carpeta en la que trabaja):
+
+```bash
+rsync -a --ignore-existing 'PC_VIEJO:.claude/projects/-home-dhexen-tablero-agente-repos-*' ~/.claude/projects/
+```
+
+Si falta alguna, el agente no falla: empieza una conversación nueva con la petición y lo que ya hay en la rama.
+
 ## Modelos
 
 - Claude trabaja con `models.default` (Opus), como una sesión de VS Code. Dentro de la sesión delega en subagentes más baratos cuando le conviene, igual que en VS Code, siguiendo la pauta de modelos del `CLAUDE.md`.
@@ -43,7 +53,7 @@ Para que Claude trabaje sin supervisión necesita un token de larga duración: e
 - Repos nuevos: cada 10 minutos busca repos de los mismos dueños con `.board/tasks.yaml` que no estén en `repos` (p. ej. los creados con «Añadir proyecto») y los añade solo; quedan en `~/.config/tablero-agente/repos-descubiertos.json`. Para que no toque alguno, ponlo en `ignore_repos`; para desactivarlo, `"discover_repos": false`.
 - Varias a la vez: hasta `max_parallel` tareas (2 por defecto), de repos distintos. En el tablero se ve qué hace cada una (fase y últimas acciones de Claude, vía `estado.json` en la rama `uso`) y se puede parar con «Parar la tarea» (`agent_stop`). «Ver conversación» enseña toda la conversación de Claude en la tarea, como en VS Code (el agente la lee del registro de la sesión y la publica cada minuto). Las subtareas se van marcando mientras trabaja: Claude apunta su avance en `.agente-progreso.json` y el agente lo sube al tablero cada minuto.
 - Lo aprendido: al acabar cada tarea, Claude propone notas para las siguientes (cómo se prueban las cosas, rarezas del entorno…) y el agente las apunta en «Notas del agente» del CLAUDE.md de la rama base (`learn`, máximo `max_learned_notes`). Si una nota está mal, bórrala sin más.
-- No para a medias: si Claude acaba sin informe, con un error o con subtareas pendientes y sin preguntar nada, el agente le pide que siga (y que arregle el error o pregunte) hasta `max_continues` veces (3) antes de dejarla en error.
+- No para a medias: si Claude acaba sin informe, con un error o con subtareas pendientes y sin preguntar nada, el agente le pide que siga (y que arregle el error o pregunte) hasta `max_continues` veces (3) antes de dejarla en error. Si se acaba el uso de la suscripción («hit your 5-hour limit», «out of usage credits») no insiste: la deja en error para reintentarla cuando se renueve. Si la sesión guardada de Claude ya no está en el PC («No conversation found»), empieza una conversación nueva con la petición y lo que ya hay en la rama.
 - Órdenes colgadas: Claude trabaja sin los alias de tu shell (`CLAUDE_ENV_FILE` con `unalias -a`), y si da su resultado pero el proceso no se cierra en un minuto, el agente lo cierra con todo lo que lanzó.
 - Se actualiza solo: cada 10 minutos hace `git pull` de este repo. Si hay versión nueva y está trabajando, deja de recoger tareas, espera a que acaben las que lleva y se reinicia; si está libre, se reinicia en el momento.
 
