@@ -20,7 +20,7 @@
   "code": "code",
   "ntfy_topic": "",
   "recordatorio_minutos": 60,
-  "models": {"default": "opusplan", "allowed": ["haiku", "sonnet", "opus", "opusplan"]},
+  "models": {"default": "opusplan", "allowed": ["haiku", "sonnet", "opus", "opusplan"], "review": "opus"},
   "model_guide": true,
   "self_update": true
 }

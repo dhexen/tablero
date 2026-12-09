@@ -58,7 +58,12 @@ DEFAULTS = {
     # Modelo con el que trabaja Claude (como el de una sesión de VS Code; dentro, Claude delega en subagentes más
     # baratos cuando le conviene). Manda el campo `model` de la tarea (puesto desde el tablero); si no hay, el `model`
     # del .claude/settings.json del proyecto; y si tampoco, este. Con «opusplan», Opus planifica y Sonnet ejecuta.
-    "models": {"default": "opusplan", "allowed": ["haiku", "sonnet", "opus", "opusplan"]},
+    "models": {"default": "opusplan", "allowed": ["haiku", "sonnet", "opus", "opusplan"], "review": "opus"},
+    # Al acabar una tarea con cambios de código, `models.review` la revisa en una conversación nueva (pasa los tests y
+    # comprueba lo pedido, sin arreglar nada). Si ve fallos, los arregla quien la hizo y se vuelve a revisar, como mucho
+    # `review_rounds` veces. Con Haiku o Sonnet elegidos a mano en la ficha no se revisa.
+    "review": True,
+    "review_rounds": 2,
     "model_guide": True,         # mantiene la pauta de modelos en el CLAUDE.md de cada repo (rama por defecto)
     # Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente). No hay lista de órdenes bloqueadas:
     # Claude puede hacer lo mismo que en VS Code. "claude_github": true le da además tus credenciales de GitHub.
@@ -575,6 +580,39 @@ IMPLEMENT = """Cómo terminar:
 - Opcional: si la tarea tiene varios pasos y quieres que se vea el avance en el tablero, lleva la lista en
   `.agente-progreso.json` (raíz del repo, git lo ignora): [{"title": "…", "status": "pendiente|en_curso|hecho"}]."""
 
+
+REVIEW = """Eres quien REVISA, sin supervisión, un trabajo que ha hecho otro en el repo {repo}, rama {branch} (sale de {base}).
+Se pidió la tarea {tid} del tablero:
+
+```yaml
+{block}
+```
+
+Comprueba que lo pedido está hecho y funciona de verdad. No te fíes de los mensajes de commit ni de los comentarios.
+- Mira los cambios: `git diff origin/{base}...HEAD` (y, si existe, la copia de otro repo en `../*__{tid}`).
+- Lee en el CLAUDE.md y los docs cómo se prueba este proyecto y pasa lo que toque a estos cambios: tests, tipos, build
+  y, si cambia lo que se ve, la web en el navegador. Si faltan dependencias, instálalas.
+- Si un test falla, mira si ya fallaba en origin/{base} antes de achacárselo a estos cambios.
+- NO arregles nada, no edites archivos del repo, no hagas commits ni cambies de rama: lo que cambies se descarta.
+- NO toques nada real: ni escribir en bases de datos o servicios de producción, ni migraciones, ni correos, ni
+  despliegues. Si algo solo se puede probar así, ponlo en «sin_comprobar».
+- Es un problema lo que esté mal, falte o rompa algo. Los gustos de estilo y lo que no se pidió, no.
+
+Termina con este bloque, en castellano sencillo (listas vacías si no hay):
+```json
+{{"aprobado": true, "problemas": ["qué falla, dónde y cómo se reproduce"], "comprobado": ["qué has probado y con qué resultado"],
+ "sin_comprobar": ["qué no has podido probar y por qué"]}}
+```
+«aprobado» es false si hay algún problema."""
+
+FIX = """Otra persona ha revisado tu trabajo en la tarea {tid} y ha encontrado esto:
+
+{problems}
+
+Compruébalo y arréglalo, con commit en esta misma rama. Si algo no es un problema de verdad, no lo cambies y explica por
+qué. Tu último mensaje será el informe definitivo de toda la tarea (no solo de estos arreglos).
+
+"""
 
 CONTINUE = """La ejecución anterior acabó sin terminar la tarea: {why}
 
@@ -1391,17 +1429,19 @@ def new_usage():
 
 
 def add_usage(use, r):
-    for k in ("cost", "tokens", "out", "cache"):
-        use[k] += r.get(k) or 0
+    """Suma lo gastado en `r`. Al retomar una sesión, Claude informa del gasto acumulado desde su inicio: de lo que ya se
+    contó de esa sesión en esta ejecución solo se suma la diferencia."""
+    keys, seen, sid = ("cost", "tokens", "out", "cache"), use.setdefault("sessions", {}), r.get("session")
+    now = {k: r.get(k) or 0 for k in keys}
+    prev = seen.get(sid) if sid else None
+    if not prev or now["cost"] < prev["cost"]:
+        prev = dict.fromkeys(keys, 0)
+    for k in keys:
+        use[k] += max(0, now[k] - prev[k])
+    if sid and now["cost"]:
+        seen[sid] = now
     if r.get("limits"):
         use["limits"] = r["limits"]
-
-
-def without_plan(r, plan):
-    """`r` sin lo gastado en el plan: al retomar una sesión, Claude informa del gasto acumulado desde su inicio."""
-    if not plan or r.get("session") != plan.get("session") or (r.get("cost") or 0) < (plan.get("cost") or 0):
-        return r
-    return {**r, **{k: max(0, (r.get(k) or 0) - (plan.get(k) or 0)) for k in ("cost", "tokens", "out", "cache")}}
 
 
 HISTORY_SEP = "\n\n---\n\n"
@@ -1887,6 +1927,83 @@ def stage_attachments(d, default, tid, block):
             "ábrelos con Read y no los añadas a los commits:\n" + "\n".join(f"- {g}" for g in got))
 
 
+def reviewable(d, begin, tid):
+    """Si esta ejecución ha cambiado algo que se pueda probar (no solo textos), aquí o en la copia de otro repo."""
+    names = git(d, "diff", "--name-only", begin, "HEAD").stdout.splitlines()
+    if any(n and not n.startswith(".board/") and not n.lower().endswith((".md", ".txt")) for n in names):
+        return True
+    parent = os.path.dirname(os.path.abspath(d))
+    return any(n.endswith(f"__{tid}") for n in os.listdir(parent))
+
+
+def review_section(verdict, rounds, failed=""):
+    """Lo que sale en el informe de la tarea sobre la revisión."""
+    if failed:
+        return f"### Revisión de Opus\n\n⚠️ No se ha podido completar: {failed}"
+    lst = lambda k: [" ".join(str(x).split()) for x in (verdict.get(k) if isinstance(verdict.get(k), list) else []) if str(x).strip()]
+    good = verdict["aprobado"] and not lst("problemas")
+    head = "✅ Aprobada" if good else "⚠️ **Quedan problemas sin resolver**"
+    if rounds:
+        head += f" tras {rounds} {'ronda' if rounds == 1 else 'rondas'} de arreglos"
+    parts = [f"### Revisión de Opus\n\n{head}."]
+    for key, name in (("problemas", "Problemas"), ("comprobado", "Comprobado"), ("sin_comprobar", "Sin comprobar")):
+        if lst(key):
+            parts.append(f"**{name}:**\n" + "\n".join(f"- {x}" for x in lst(key)))
+    return "\n\n".join(parts)
+
+
+def review_work(cfg, repo, d, base, branch, tid, block, begin, session, model, attach, use, r, data, report):
+    """Revisión final en una conversación nueva. Si hay fallos, los arregla la sesión que hizo el trabajo y se vuelve a
+    revisar. Devuelve (r, data, report) con la revisión añadida al informe; si la revisión falla, la tarea sigue."""
+    limit, done, section = int(cfg.get("review_rounds") or 0), 0, ""
+    stop = lambda: ({**r, "ok": False, "stopped": True}, {}, "La has parado desde el tablero durante la revisión.\n\n" + report)
+    while True:
+        save_branch(d, base, tid, "cambios sin commit", branch)   # lo que deje el revisor se descarta; esto no
+        if not done and not reviewable(d, begin, tid):
+            return r, data, report
+        head = git(d, "rev-parse", "HEAD").stdout.strip()
+        live_set(repo, tid, fase="revisa Opus" + (f" (tras arreglos, {done}/{limit})" if done else ""))
+        log(f"{repo} {tid}: revisión {done + 1}")
+        v = run_claude(cfg, d, REVIEW.format(repo=repo, branch=branch, base=base, tid=tid, block=block) + attach,
+                       model=cfg["models"].get("review") or "opus")
+        add_usage(use, v)
+        git(d, "checkout", "-q", "-f", branch)
+        git(d, "reset", "-q", "--hard", head)
+        git(d, "clean", "-fdq")   # sin -x: conserva lo que git ignora (.env, node_modules…)
+        if v.get("stopped"):
+            return stop()
+        verdict, _ = extract_json(v["text"])
+        if not v["ok"] or not isinstance(verdict.get("aprobado"), bool):
+            log(f"{repo} {tid}: la revisión no se ha completado")
+            why = "no dio un veredicto claro." if v["ok"] else " ".join(v["text"].split())[-300:]
+            section = review_section({}, done, failed=why)
+            break
+        section = review_section(verdict, done)
+        problems = [str(x) for x in (verdict.get("problemas") if isinstance(verdict.get("problemas"), list) else []) if str(x).strip()]
+        if verdict["aprobado"] and not problems:
+            log(f"{repo} {tid}: revisión aprobada")
+            break
+        log(f"{repo} {tid}: la revisión ve {len(problems)} problema(s)")
+        if done >= limit or not session or not problems:
+            break
+        done += 1
+        live_set(repo, tid, fase=f"arregla lo que vio la revisión ({done}/{limit})")
+        fix = run_claude(cfg, d, FIX.format(tid=tid, problems="\n".join(f"- {p}" for p in problems)) + IMPLEMENT + attach,
+                         session=session, model=model)
+        add_usage(use, fix)
+        if fix.get("stopped"):
+            return stop()
+        if not fix["ok"]:
+            section += "\n\nNo se han podido arreglar: " + " ".join(fix["text"].split())[-300:]
+            break
+        new, text = extract_json(fix["text"])
+        r, report = fix, text or report
+        data = {**data, **{k: x for k, x in new.items() if x}}
+        if clean_questions(data.get("preguntas")):
+            return r, data, report
+    return r, data, (report + "\n\n" + section).strip()
+
+
 def process(cfg, repo, d, default, tid, block_text, title, fields):
     base = cfg["bases"].get(repo, default)
     session = fields.get("agent_session") or None
@@ -1923,6 +2040,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         branch = checkout_work_branch(d, base, tid, title, work_branch if resuming else prior, start=start)
         if start:
             log(f"{repo} {tid}: sale de una tarea sin fusionar; empiezo desde {start}")
+        begin = git(d, "rev-parse", "HEAD").stdout.strip()
         if prior and branch == prior:
             log(f"{repo} {tid}: tiene un pull request abierto; sigo en su rama {branch}")
         git_exclude(d, PROGRESS_FILE)
@@ -1970,10 +2088,9 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                 r = plan
             live_set(repo, tid, fase="trabajando")
         if r is None:
-            r = without_plan(run_claude(cfg, d, prompt, session=session, model=model), plan)
+            r = run_claude(cfg, d, prompt, session=session, model=model)
         else:
-            plan = None   # ya está sumado
-            r = {**r, "cost": 0, "tokens": 0, "out": 0, "cache": 0}
+            r = {**r, "cost": 0, "tokens": 0, "out": 0, "cache": 0}   # ya está sumado
         if not r["ok"] and session and (r.get("lost_session") or "no conversation found" in r["text"].lower()):
             add_usage(use, r)
             log(f"{repo} {tid}: no puedo retomar la sesión de Claude; empiezo una nueva con todo el contexto")
@@ -2007,6 +2124,10 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         if why and tries:
             r = {**r, "ok": False}
             report = (f"Tras {tries} intentos de que siguiera sola, no ha acabado: {why}\n\n" + (report or "")).strip()
+        if (r["ok"] and cfg.get("review") and manual not in ("haiku", "sonnet")
+                and not clean_questions(data.get("preguntas"))):
+            r, data, report = review_work(cfg, repo, d, base, branch, tid, for_claude(current_block(d, default, tid)), begin,
+                                          session, model, attach, use, r, data, report)
         questions = clean_questions(data.get("preguntas"))
         if r["ok"] and questions:
             return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions, [],
