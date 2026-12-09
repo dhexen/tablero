@@ -1921,8 +1921,24 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         git(d, "checkout", "-q", "-f", default, check=False)
 
 
+# Marca de «cola vacía confirmada»: se toca cada vez que una vuelta completa por todos los repos, sin errores, no
+# encuentra tareas en cola. El apagado automático del mini PC (minipc/en-minipc/apagado-inactivo.sh en dhexen/test)
+# solo apaga si es reciente: así no se apaga con tareas en cola que el agente no ha podido leer (GitHub caído, red…).
+IDLE_MARK = os.path.expanduser(os.environ.get("TABLERO_AGENTE_SIN_COLA", "~/.local/state/tablero-agente/sin-cola"))
+
+
+def mark_idle():
+    try:
+        os.makedirs(os.path.dirname(IDLE_MARK), exist_ok=True)
+        with open(IDLE_MARK, "w") as f:
+            f.write(now_iso() + "\n")
+    except OSError as e:
+        log(f"No he podido escribir {IDLE_MARK}: {e}")
+
+
 def scan(cfg, wanted, skip=()):
     """Primera tarea con `agent: <wanted>`: (repo, dir, rama, id, bloque, título, campos del agente) o None."""
+    complete = not skip
     for repo in cfg["repos"]:
         if repo in skip:
             continue
@@ -1941,7 +1957,10 @@ def scan(cfg, wanted, skip=()):
                               for k in ("agent_session", "agent_branch", "agent_model", "model", "agent_request", "pr")}
                     return repo, d, default, b["id"], block, get_field(lines, b, "title") or b["id"], fields
         except Exception as e:
+            complete = False
             log(f"{repo}: no he podido leerlo: {e}")
+    if wanted == "cola" and complete:
+        mark_idle()
     return None
 
 
