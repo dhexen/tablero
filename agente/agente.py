@@ -668,7 +668,7 @@ def add_related_tasks(text, parent, items):
         ids.append(nid)
         why = (it["why"].rstrip(". ") + ". " if it["why"] else "") + f"Sale de una petición hecha en {parent}."
         fields = [("id", nid), ("title", it["title"]), ("description", it["description"] or it["title"]),
-                  ("why", why), ("status", "pendiente"), ("related", parent), ("updated", today())]
+                  ("why", why), ("status", "pendiente"), ("related", parent), ("created", today()), ("updated", today())]
         for n, (k, v) in enumerate(fields):
             new.append(" " * (F - 2) + ("- " if n == 0 else "  ") * 1 + f"{k}: {yaml_value(v)}" if n == 0
                        else " " * F + f"{k}: {yaml_value(v)}")
