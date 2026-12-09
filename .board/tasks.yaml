@@ -487,9 +487,10 @@ tasks:
     title: "Averiguar por qué el mini PC perdió las sesiones de Claude anteriores al 07/12"
     description: "En ~/.claude/projects del mini PC no queda ninguna sesión .jsonl anterior al 07/12 13:06, aunque hay tareas (p. ej. hellotalk T-030) con agent_session de días antes. Ver qué las borró (reinstalación, limpieza de Claude Code, otra cosa) y evitar que vuelva a pasar."
     why: "Sin la sesión, «Reintentar donde se quedó» y «Pedir cambios al PC» pierden la conversación; el agente ya empieza una nueva, pero sin el contexto de lo hablado. Sale de una petición hecha en T-023."
-    status: pendiente
+    status: en_curso
     related: T-023
-    updated: 2026-12-08
+    updated: 2026-12-09
+    agent: cola
   - id: T-024
     title: "Git credenciales"
     description: "Desde el PC del agente tampoco se puede hacer push a dhexen/modelos (../dhexen__modelos: «could not read Username»): los cambios en ese repo se dejan en una rama local del clon y alguien con credenciales tiene que subirlos."
