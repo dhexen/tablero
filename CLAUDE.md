@@ -43,6 +43,9 @@ Lo aprendido en tareas anteriores de este repo (lo apunta el agente del tablero 
 - `claude -p --resume <id>` con una sesión que no existe devuelve un result con `result` vacío, `errors: ["No conversation found…"]` y `startup_failure_reason: resume_target_not_found` (código de salida 0).
 - En el mini PC no está pyflakes: `python3 -m venv /tmp/pf && /tmp/pf/bin/pip install -q pyflakes && /tmp/pf/bin/pyflakes agente/agente.py`. Para importar agente.py en pruebas hay que sustituir también `claude_env` (necesita cfg['workdir']).
 - Para probar código del agente que trabaja con varias copias de repos: crear remotos bare en una ruta que contenga «github.com/<dueño>/<repo>.git» (p. ej. /tmp/x/r/github.com/dhexen/modelos.git), clonarlos en <workdir>/repos/<dueño>__<repo> y sustituir create_pr; así la detección por URL del remoto f
+- Para probar código del agente que trabaja con varias copias de repos: crear remotos bare en una ruta que contenga «github.com/<dueño>/<repo>.git» (p. ej. /tmp/x/r/github.com/dhexen/modelos.git), clonarlos en <workdir>/repos/<dueño>__<repo> y sustituir create_pr, notify y commit_board (aplicando set_
+- Para probar funciones JS de index.html que llaman a GitHub: copiar el trozo entre dos comentarios /* … */ a un .js con un gh() falso y ejecutarlo con node.
+- /tmp se borra entre sesiones del agente: el venv de pyflakes en /tmp/pf hay que recrearlo cada vez.
 <!-- notas del agente: fin -->
 
 <!-- modelos: inicio (lo mantiene el agente del tablero) -->
