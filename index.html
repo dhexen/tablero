@@ -841,6 +841,25 @@ function setTaskFields(text, id, changes) {
     throw new Error(`No he sabido cambiar ${id} sin estropear el tasks.yaml; no he guardado nada.`);
   return out;
 }
+/* Las subtareas «Ampliado en T-x: …» (las añade el agente al crear tareas relacionadas) solo apuntan a otra tarea:
+   se dan por hechas cuando esa tarea está en Hecho. Se repasan en cada movimiento, así se cierran también las viejas. */
+function closeExtendedSubtasks(text) {
+  const tasks = (jsyaml.load(text).tasks || []).filter((t) => t && typeof t === "object");
+  const done = new Set(tasks.filter((t) => normStatus(t.status) === "hecho").map((t) => String(t.id)));
+  let out = text;
+  for (const t of tasks) {
+    if (!Array.isArray(t.subtasks)) continue;
+    let changed = false;
+    const subs = t.subtasks.filter((x) => x != null).map((x) => {
+      const s = typeof x === "object" ? { ...x } : { title: String(x) };
+      const m = /^Ampliado en ([^:\s]+):/.exec(String(s.title || ""));
+      if (m && done.has(m[1]) && fold(s.status) !== "hecho") { s.status = "hecho"; changed = true; }
+      return s;
+    });
+    if (changed) { try { out = setTaskFields(out, String(t.id), { subtasks: subs }); } catch (_) {} }
+  }
+  return out;
+}
 async function moveTask(repo, id, to, merged) {
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
@@ -857,7 +876,8 @@ async function moveTask(repo, id, to, merged) {
     else if (to !== "en_curso" && (agent === "cola" || agent === "esperando")) Object.assign(changes, { agent: null }, forget);   // sacarla de la cola
     if (merged) Object.assign(changes, { agent_session: null, agent_branch: null });
     if (from === to && !queued) return { text, queued, unchanged: true };
-    const out = setTaskFields(text, id, changes);
+    let out = setTaskFields(text, id, changes);
+    try { out = closeExtendedSubtasks(out); } catch (_) {}
     try {
       await putBoardFile(repo, config.token, out, sha, `Tablero: ${id} a ${to}${queued ? " (en cola para el PC)" : ""}`);
       return { text: out, queued, wasRunning: agent === "trabajando" };
@@ -888,10 +908,27 @@ async function prNumber(repo, t) {
   const r = await gh("GET", `${repo}/pulls?state=open&head=${encodeURIComponent(repo.split("/")[0] + ":" + branch)}`);
   return r.ok && Array.isArray(r.data) && r.data[0] ? { repo, number: r.data[0].number } : null;
 }
-/* Devuelve { merged, already, none, url } o lanza un error con .reason para ofrecer opciones. */
+/* Pull requests en otros repos que abrió el agente desde la tarea (campo pr_otros, enlaces separados por espacios). */
+function otherPRs(v) {
+  return String(v || "").split(/\s+/).filter((u) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(u));
+}
+/* Fusiona el pull request de la tarea y los que el agente abrió en otros repos (pr_otros). Si uno falla, los ya
+   fusionados se quedan así: al volver a pasarla a «Hecho» se ven como «ya fusionado» y se sigue con el resto.
+   Devuelve { merged, already, none, count } o lanza un error con .reason para ofrecer opciones. */
 async function mergeTaskPR(repo, t) {
-  const ref = await prNumber(repo, t);
-  if (!ref) return { none: true };
+  const refs = [];
+  const own = await prNumber(repo, t);
+  if (own) refs.push(own);
+  for (const u of t.prOthers || []) {
+    const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(u);
+    if (!refs.some((r) => r.repo === m[1] && r.number === Number(m[2]))) refs.push({ repo: m[1], number: Number(m[2]) });
+  }
+  if (!refs.length) return { none: true };
+  let merged = 0;
+  for (const ref of refs) if ((await mergeOnePR(ref)).merged) merged++;
+  return merged ? { merged: true, count: refs.length } : { already: true, count: refs.length };
+}
+async function mergeOnePR(ref) {
   const url = `https://github.com/${ref.repo}/pull/${ref.number}`;
   const fail = (reason, msg) => { const e = new Error(msg); e.reason = reason; e.url = url; throw e; };
   const pr = await gh("GET", `${ref.repo}/pulls/${ref.number}`);
@@ -1155,6 +1192,7 @@ function parseBoard(text, repo) {
       model: MODELS.some((m) => m.key === fold(t.model)) ? fold(t.model) : "",
       agentModel: t.agent_model != null ? fold(t.agent_model) : "",
       pr: t.pr != null ? String(t.pr) : "",
+      prOthers: otherPRs(t.pr_otros),
       agentNotes: t.agent_notes != null ? String(t.agent_notes).trim() : "",
       agentSession: t.agent_session != null ? String(t.agent_session) : "",
       agentBranch: t.agent_branch != null ? String(t.agent_branch) : "",
@@ -1635,8 +1673,10 @@ function openTask(t) {
     h("div", { class: "task-main" },
     t.agent === "esperando" && !state.demo ? answerForm(t) : null,
     t.agent === "trabajando" ? liveBlock(t) : null,
-    t.agentNotes || t.pr ? section("Charla con el PC", [t.agentNotes ? chatThread(t.agentNotes) : null,
-      t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null]) : null,
+    t.agentNotes || t.pr || (t.prOthers || []).length ? section("Charla con el PC", [t.agentNotes ? chatThread(t.agentNotes) : null,
+      t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null,
+      ...(t.prOthers || []).map((u) => h("p", null, h("a", { href: u, target: "_blank", rel: "noopener" },
+        `Ver el pull request en ${u.split("/")[4]} (se fusiona también al pasarla a Hecho)`)))]) : null,
     !state.demo && t.id && t.agent === "error" ? errorOptions(t) : null,
     !state.demo && t.id && t.status === "revision" && t.agent !== "error" && (t.pr || t.agentBranch) ? changesForm(t) : null),
     h("aside", { class: "task-side" },
@@ -2115,7 +2155,7 @@ async function doMove(repo, id, to, opts = {}) {
   const label = STATUSES.find((s) => s.key === to).label;
   let merge = null;
   const t = (state.projects.find((p) => p.repo === repo) || { tasks: [] }).tasks.find((x) => x.id === id);
-  if (to === "hecho" && !opts.skipMerge && t && t.status !== "hecho" && (t.pr || t.agentBranch)) {
+  if (to === "hecho" && !opts.skipMerge && t && t.status !== "hecho" && (t.pr || t.agentBranch || (t.prOthers || []).length)) {
     if (t.agent === "cola" || t.agent === "trabajando") {
       mergeOptions(repo, id, { message: `El PC ${t.agent === "cola" ? "tiene la tarea en cola" : "está trabajando en ella"}: si fusiono ahora el pull request, se quedaría a medias.`, url: /\/pull\/\d+/.test(t.pr) ? t.pr : "", reason: "ocupado" });
       return;
@@ -2130,8 +2170,9 @@ async function doMove(repo, id, to, opts = {}) {
     const i = state.projects.findIndex((p) => p.repo === repo);
     if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
     renderAll();
-    toast(merge && merge.merged ? `${id} en Hecho y su pull request fusionado.`
-      : merge && merge.already ? `${id} en Hecho (su pull request ya estaba fusionado).`
+    const several = merge && merge.count > 1;
+    toast(merge && merge.merged ? `${id} en Hecho y ${several ? `sus ${merge.count} pull requests fusionados` : "su pull request fusionado"}.`
+      : merge && merge.already ? `${id} en Hecho (${several ? "sus pull requests ya estaban fusionados" : "su pull request ya estaba fusionado"}).`
       : r.unchanged ? `${id} ya estaba en ${label}.`
       : r.queued ? `${id} en cola: el PC la recogerá en un minuto o dos.`
       : r.wasRunning ? `${id} movida a ${label}. Ojo: el PC ya estaba trabajando en ella y la pasará a revisión al acabar.`

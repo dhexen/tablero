@@ -525,6 +525,11 @@ tareas» del CLAUDE.md):
 - No edites .board/tasks.yaml, no cambies de rama, no hagas push ni abras pull requests: lo hace el agente que te
   ha lanzado. Haz commits en esta rama.
 - Las subtareas «Decidir: …» con `answer` son decisiones que ya he tomado.
+- Si hay que cambiar otro repo que tiene copia junto a esta (`../<dueño>__<repo>`, p. ej. ../dhexen__modelos), no
+  cambies la rama de esa copia (otra tarea puede estar usándola): trabaja en un worktree con una rama que se llame
+  igual que esta, `git -C ../<dueño>__<repo> worktree add ../<dueño>__<repo>__{tid} -b {branch} origin/<su rama
+  principal>` (si la rama ya existe, sin `-b` ni lo último), y haz commits ahí. Tampoco ahí hagas push: el agente
+  sube esa rama y abre su pull request.
 - Si me dejas páginas HTML para ver (mockups, informes), dame su URL de vista previa de la rama:
   https://htmlpreview.github.io/?https://github.com/{repo}/blob/{branch}/<ruta>.html"""
 
@@ -765,7 +770,7 @@ def current_block(d, default, tid):
 # Campos de la tarea que son del tablero y del agente, no de la petición: Claude no los ve (como en VS Code, donde
 # solo le llega lo que pides). Los informes anteriores (agent_notes) ya están en su conversación si la retoma.
 INTERNAL_FIELDS = ("agent", "agent_notes", "agent_session", "agent_branch", "agent_cost", "agent_tokens", "agent_model",
-                   "agent_stop", "agent_request", "pr", "model", "updated", "status")
+                   "agent_stop", "agent_request", "pr", "pr_otros", "model", "updated", "status")
 
 
 def for_claude(block):
@@ -1452,8 +1457,9 @@ def first_lines(text, n=4):
     return out + ("\n…" if len(lines) > n else "")
 
 
-def checkout_work_branch(d, base, tid, title, existing=None):
-    """Rama de trabajo: la que ya tenía la tarea (si se retoma tras preguntar) o una nueva desde la base."""
+def checkout_work_branch(d, base, tid, title, existing=None, start=None):
+    """Rama de trabajo: la que ya tenía la tarea (si se retoma tras preguntar) o una nueva desde la base (o desde
+    `start`, la rama de la tarea de la que sale si aún no está fusionada)."""
     if existing:
         if git(d, "rev-parse", "--verify", "-q", f"refs/heads/{existing}", check=False).returncode == 0:
             git(d, "checkout", "-q", "-f", existing)
@@ -1465,9 +1471,40 @@ def checkout_work_branch(d, base, tid, title, existing=None):
     branch = f"agente/{tid.lower()}-{slug(title)}"
     if git(d, "ls-remote", "--heads", "origin", branch).stdout.strip():
         branch += time.strftime("-%Y%m%d-%H%M")
-    git(d, "checkout", "-q", "-f", "-B", branch, f"origin/{base}")
+    git(d, "checkout", "-q", "-f", "-B", branch, start or f"origin/{base}")
     git(d, "clean", "-q", "-fd")
     return branch
+
+
+def parent_start(repo, d, default, tid):
+    """Si la tarea sale de otra (`related: T-x`, p. ej. las creadas en «tareas_nuevas») y esa tiene un pull request
+    abierto en este repo, la rama nueva sale de la suya: así parte de sus cambios aunque aún no estén fusionados.
+    Devuelve (punto de partida, texto para Claude, texto para el informe) o (None, "", "")."""
+    lines, blk = task_in(read_board(d, default) or "", tid)
+    rel = (get_field(lines, blk, "related") or "").strip()
+    if not rel or rel == tid:
+        return None, "", ""
+    try:
+        plines, pblk = task_in("\n".join(lines), rel)
+    except RuntimeError:
+        return None, "", ""
+    pr = get_field(plines, pblk, "pr") or ""
+    m = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)", pr)
+    if not m or m.group(1).lower() != repo.lower():
+        return None, "", ""
+    pbranch = open_pr_branch(pr)
+    if not pbranch or git(d, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{pbranch}", check=False).returncode:
+        return None, "", ""
+    return (f"origin/{pbranch}", PARENT_WORK.format(rel=rel, pr=pr, pbranch=pbranch),
+            PARENT_REPORT.format(rel=rel, pr=pr))
+
+
+def own_commits(d, base, branch):
+    """Commits de la rama que son de esta tarea: no están en la base ni en las ramas de otras tareas del agente
+    (si salió de la rama de otra tarea sin fusionar, los de esa no cuentan para abrir pull request)."""
+    others = [r for r in git(d, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/agente/").stdout.split()
+              if r != f"refs/remotes/origin/{branch}"]
+    return int(git(d, "rev-list", "--count", "HEAD", "--not", f"origin/{base}", *others).stdout.strip() or 0)
 
 
 def save_branch(d, base, tid, what, branch=None):
@@ -1535,6 +1572,16 @@ def open_pr_branch(pr):
     return (p.stdout.strip() or None) if p.returncode == 0 else None
 
 
+PARENT_WORK = """
+
+Esta tarea sale de {rel}, cuyo pull request ({pr}) aún no está fusionado. Para que partas de sus cambios, tu rama
+sale de la suya ({pbranch}) y no de la rama base: lo que veas de {rel} en git log ya está hecho, no lo rehagas."""
+
+PARENT_REPORT = """
+
+Esta rama sale de la de {rel} ({pr}), que aún no estaba fusionada, así que este pull request lleva también sus
+cambios. Si lo fusionas antes que el de {rel}, entran los dos y el de {rel} queda fusionado solo."""
+
 PRIOR_WORK = """
 
 Esta tarea ya tiene un pull request abierto con trabajo de ejecuciones anteriores, y estás en su misma rama
@@ -1542,15 +1589,90 @@ Esta tarea ya tiene un pull request abierto con trabajo de ejecuciones anteriore
 informe anterior en `agent_notes`) y parte de ahí: no rehagas lo que ya está ni empieces de cero."""
 
 
+GITHUB_REMOTE_RE = re.compile(r"github\.com[:/]+([^/]+/[^/]+?)(?:\.git)?/?$")
+
+
+def sibling_repos(cfg, repo):
+    """Copias de los otros repos del agente junto a la de esta tarea: [(dueño/repo, carpeta)]. Solo clones de verdad
+    (no los enlaces de «links» ni los worktrees, que tienen .git como archivo) de repos que el agente conoce."""
+    base = os.path.join(cfg["workdir"], "repos")
+    known = {r.lower() for r in cfg["repos"]}
+    out = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for name in names:
+        sd = os.path.join(base, name)
+        if os.path.islink(sd) or not os.path.isdir(os.path.join(sd, ".git")):
+            continue
+        m = GITHUB_REMOTE_RE.search(git(sd, "remote", "get-url", "origin", check=False).stdout.strip())
+        if m and m.group(1).lower() != repo.lower() and m.group(1).lower() in known:
+            out.append((m.group(1), sd))
+    return out
+
+
+def publish_siblings(cfg, repo, tid, title, branch, report):
+    """Si Claude ha trabajado en la copia de otro repo con una rama del mismo nombre que la de la tarea (ver RULES),
+    la sube con las credenciales del agente y abre su pull request allí. Devuelve (líneas para el informe, enlaces a
+    los pull requests): el tablero los fusiona junto con el de la tarea al pasarla a «Hecho» (campo pr_otros)."""
+    lines, urls = [], []
+    for other, sd in sibling_repos(cfg, repo):
+        if git(sd, "rev-parse", "--verify", "-q", f"refs/heads/{branch}", check=False).returncode != 0:
+            continue
+        try:
+            # Lo que haya quedado sin commit en sus worktrees (o en la copia, si Claude cambió su rama) va en un commit.
+            wts, cur = [], None
+            for l in git(sd, "worktree", "list", "--porcelain").stdout.splitlines() + [""]:
+                if l.startswith("worktree "):
+                    cur = l[9:]
+                elif l == f"branch refs/heads/{branch}" and cur:
+                    wts.append(cur)
+            for wt in wts:
+                git(wt, "add", "-A")
+                if git(wt, "diff", "--cached", "--quiet", check=False).returncode != 0:
+                    git(wt, "commit", "-q", "-m", f"Agente: cambios sin commit de {repo} {tid}")
+            git(sd, "fetch", "-q", "origin")
+            obase = default_branch(sd)
+            ahead = int(git(sd, "rev-list", "--count", f"origin/{obase}..refs/heads/{branch}").stdout.strip() or 0)
+            if ahead:
+                git(sd, "push", "-q", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
+                body = (f"Cambios en {other} hechos desde la tarea {tid} de {repo} («{title}»).\n\n"
+                        f"Informe de la tarea:\n\n{report}")
+                url = create_pr(cfg, other, sd, obase, branch, f"{tid} ({repo.split('/')[1]}): {title}", body)
+                lines.append(f"- {other}: {ahead} commit(s) en la rama `{branch}`, pull request: {url}")
+                if re.search(r"/pull/\d+$", url):
+                    urls.append(url)
+            # La copia se deja libre: sin el worktree de la tarea y en su rama principal.
+            for wt in wts:
+                if os.path.realpath(wt) == os.path.realpath(sd):
+                    git(sd, "checkout", "-q", "-f", obase, check=False)
+                elif ahead:   # ya está en GitHub; si no había nada, se queda por si acaso
+                    git(sd, "worktree", "remove", "--force", wt, check=False)
+        except Exception as e:
+            log(f"{repo} {tid}: no he podido subir la rama {branch} de {other}: {e}")
+            lines.append(f"- {other}: no he podido subir la rama `{branch}` ({' '.join(str(e).split())[-300:]}). Está en {sd}; "
+                         f"súbela con `git -C {sd} push -u origin {branch}`.")
+    return lines, urls
+
+
 def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, use, model=None, session=None,
            learned=None, new_tasks=None):
-    ahead = save_branch(d, base, tid, "cambios sin commit", branch)
+    try:
+        others, other_prs = publish_siblings(cfg, repo, tid, title, branch, report)
+    except Exception as e:
+        log(f"{repo} {tid}: no he podido mirar las copias de otros repos: {e}")
+        others, other_prs = [], []
+    if others:
+        report += "\n\nCambios en otros repos (los ha subido el agente):\n" + "\n".join(others)
+    ahead = save_branch(d, base, tid, "cambios sin commit", branch) and own_commits(d, base, branch)
     pr = None
     if ahead:
         git(d, "push", "-q", "-u", "origin", branch)
         pr = create_pr(cfg, repo, d, base, branch, f"{tid}: {title}", report)
     else:
-        report += "\n\n(No hay cambios: no he abierto pull request.)"
+        report += ("\n\n(En este repo no hay cambios: solo los pull requests de otros repos de arriba.)" if others
+                   else "\n\n(No hay cambios: no he abierto pull request.)")
     if learned:
         try:
             added = save_learned_notes(cfg, repo, d, base, tid, clean_notes(learned.get("aprendizajes")),
@@ -1581,9 +1703,15 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
     stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
     notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:REPORT_MAX] + steps_block()
 
+    def pr_otros(text):
+        """Pull requests en otros repos (también los de ejecuciones anteriores): el tablero los fusiona al pasar a «Hecho»."""
+        prev = (get_field(*task_in(text, tid), "pr_otros") or "").split()
+        return " ".join(dict.fromkeys(prev + other_prs)) or None
+
     def changes(text):
-        keep = bool(pr) or not ok   # para pedir cambios o reintentar donde se quedó
-        ch = {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": with_history(text, tid, notes),
+        prs = pr_otros(text)
+        keep = bool(pr) or bool(prs) or not ok   # para pedir cambios o reintentar donde se quedó
+        ch = {"pr_otros": prs,"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": with_history(text, tid, notes),
               "agent_session": session if keep else None, "agent_branch": branch if keep else None,
               "agent_request": None, "agent_stop": None, "updated": today(), **usage_fields(text, tid, use)}
         if model:
@@ -1597,8 +1725,9 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
         log(f"{repo} {tid}: no he podido guardar el informe completo ({e}); guardo lo esencial")
         commit_board(d, default, tid,
                      lambda text: {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr,
-                                   "agent_session": session if pr or not ok else None,
-                                   "agent_branch": branch if pr or not ok else None,
+                                   "pr_otros": pr_otros(text),
+                                   "agent_session": session if pr or other_prs or not ok else None,
+                                   "agent_branch": branch if pr or other_prs or not ok else None,
                                    "agent_request": None, "agent_stop": None, "updated": today(), **usage_fields(text, tid, use),
                                    "agent_notes": with_history(text, tid, f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. No he "
                                                   "podido guardar aquí el informe completo: está en el pull request.")},
@@ -1672,7 +1801,15 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
     branch = None
     try:
         git(d, "fetch", "-q", "origin")
-        branch = checkout_work_branch(d, base, tid, title, work_branch if resuming else prior)
+        start, parent_note, parent_report = None, "", ""
+        if not resuming and not prior and base == default:
+            try:
+                start, parent_note, parent_report = parent_start(repo, d, default, tid)
+            except Exception as e:
+                log(f"{repo} {tid}: no he podido mirar la tarea de la que sale: {e}")
+        branch = checkout_work_branch(d, base, tid, title, work_branch if resuming else prior, start=start)
+        if start:
+            log(f"{repo} {tid}: sale de una tarea sin fusionar; empiezo desde {start}")
         if prior and branch == prior:
             log(f"{repo} {tid}: tiene un pull request abierto; sigo en su rama {branch}")
         git_exclude(d, PROGRESS_FILE)
@@ -1692,6 +1829,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             attach = ""
         if prior and branch == prior:
             attach += PRIOR_WORK.format(branch=branch, base=base)
+        attach += parent_note
         manual = pick_model(cfg, fields.get("model"))   # fijado a mano desde el tablero: manda
         if not resuming:   # como escribir la tarea en VS Code: una sesión, sin fases
             model = manual or pick_model(cfg, cfg["models"]["default"])
@@ -1744,6 +1882,8 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         if r["ok"] and questions:
             return wait_for_answers(cfg, repo, d, default, base, branch, tid, title, r["session"], questions, [],
                                     report, model, use)
+        if parent_report:
+            report = (report or "Claude terminó sin informe.") + parent_report
         finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report or "Claude terminó sin informe.",
                clean_subtasks(data.get("subtareas")), use, model, session, learned=data,
                new_tasks=clean_new_tasks(data.get("tareas_nuevas")))
@@ -1936,6 +2076,11 @@ def ensure_model_guides(cfg):
 UPDATE_MARK = os.path.join(os.path.dirname(CONFIG_PATH), ".reinicio-por-actualizacion")
 
 
+def can_push(d):
+    """Push de prueba (--dry-run: no escribe nada) de una rama que no existe; falla si el token no da escritura."""
+    return git(d, "push", "--dry-run", "-q", "origin", "HEAD:refs/heads/agente/comprobar-acceso", check=False, timeout=60)
+
+
 def startup_report(cfg):
     """Comprueba el acceso a GitHub al arrancar y avisa por ntfy (salvo tras una autoactualización si todo va bien)."""
     # Tras arrancar el PC la red tarda unos segundos: espero hasta 5 minutos a poder resolver github.com.
@@ -1953,6 +2098,8 @@ def startup_report(cfg):
         try:
             d = ensure_clone(cfg, repo)
             p = git(d, "ls-remote", "-q", "--heads", "origin", check=False, timeout=60)
+            if p.returncode == 0:   # leer no basta (los repos públicos se leen sin token): ¿puede hacer push?
+                p = can_push(d)
             if p.returncode != 0:
                 bad.append(f"{repo.split('/')[1]}: {((p.stderr or '').strip().splitlines() or ['?'])[-1]}"[:160])
         except Exception as e:
