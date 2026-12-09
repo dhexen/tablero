@@ -523,3 +523,4 @@ tasks:
     created: 2026-12-09
     updated: 2026-12-09
     agent: trabajando
+    agent_stop: true
