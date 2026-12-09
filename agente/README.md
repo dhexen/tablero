@@ -22,6 +22,16 @@ Requisitos: `git` con permiso de push a tus repos, `python3`, `claude` con sesi�
 
 Para que Claude trabaje sin supervisión necesita un token de larga duración: ejecuta `claude setup-token` y guarda la línea `CLAUDE_CODE_OAUTH_TOKEN=…` en `~/.config/tablero-agente/secretos`.
 
+`install.sh` sube `cleanupPeriodDays` de Claude Code a 365 en `~/.claude/settings.json`: por defecto Claude Code borra las conversaciones que llevan 30 días sin tocarse, y sin ellas «Reintentar donde se quedó» y «Pedir cambios al PC» empiezan de cero.
+
+**Pasar el agente a otro PC.** Las conversaciones de Claude (`agent_session` de cada tarea) solo están en el PC donde se hicieron, en `~/.claude/projects/`. Al cambiar de PC, cópialas con el mismo usuario y la misma ruta de los repos (Claude busca la conversación por la carpeta en la que trabaja):
+
+```bash
+rsync -a --ignore-existing 'PC_VIEJO:.claude/projects/-home-dhexen-tablero-agente-repos-*' ~/.claude/projects/
+```
+
+Si falta alguna, el agente no falla: empieza una conversación nueva con la petición y lo que ya hay en la rama.
+
 ## Modelos
 
 - Claude trabaja con `models.default` (Opus), como una sesión de VS Code. Dentro de la sesión delega en subagentes más baratos cuando le conviene, igual que en VS Code, siguiendo la pauta de modelos del `CLAUDE.md`.

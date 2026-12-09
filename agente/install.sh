@@ -23,6 +23,27 @@ chmod 700 "$CFG_DIR"
 chmod 600 "$CFG_DIR/config.json"
 [ -f "$CFG_DIR/secretos" ] && chmod 600 "$CFG_DIR/secretos"
 
+# Claude Code borra las conversaciones (~/.claude/projects/*.jsonl) que llevan
+# cleanupPeriodDays sin actividad (30 por defecto). Una tarea puede pasar más tiempo
+# en revisión antes de «Pedir cambios al PC», así que se suben a un año.
+# (0 tampoco vale: en Claude Code significa no guardar ninguna conversación.)
+python3 - <<'PY'
+import json, os
+p = os.path.expanduser("~/.claude/settings.json")
+try:
+    with open(p) as f:
+        s = json.load(f)
+except FileNotFoundError:
+    s = {}
+if not isinstance(s.get("cleanupPeriodDays"), int) or s["cleanupPeriodDays"] < 365:
+    s["cleanupPeriodDays"] = 365
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        json.dump(s, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    print("Claude Code guardará las conversaciones un año (cleanupPeriodDays en ~/.claude/settings.json).")
+PY
+
 # Entorno del servicio: el PATH de esta sesión (para encontrar claude, code, gh)
 # y las variables de la sesión gráfica para que VS Code se abra en pantalla.
 {
