@@ -5,6 +5,8 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 case "$1" in
   start)
     cp "$DIR/despertar.sh" "$DIR/despertar.conf" /tmp/
+    # Tema de ntfy para avisar si el mini PC no se enciende (NTFY_TOPIC=…): solo en el disco del NAS, no en el repo.
+    [ -f "$DIR/despertar.ntfy" ] && cp "$DIR/despertar.ntfy" /tmp/ && chmod 600 /tmp/despertar.ntfy
     # Claves SSH autorizadas para root: Alt-F no guarda /root en la flash, así que se reponen en cada arranque.
     if [ -f "$DIR/authorized_keys" ]; then
       mkdir -p /root/.ssh && chmod 700 /root/.ssh
@@ -14,5 +16,5 @@ case "$1" in
   stop)
     crontab -l 2>/dev/null | grep -v despertar.sh | crontab - ;;
   status)
-    crontab -l | grep despertar.sh; tail -5 /tmp/despertar.log 2>/dev/null; cat /tmp/despertar.ultimo 2>/dev/null ;;
+    crontab -l | grep despertar.sh; tail -5 /tmp/despertar.log 2>/dev/null; cat /tmp/despertar.ultimo /tmp/despertar.pendiente 2>/dev/null ;;
 esac

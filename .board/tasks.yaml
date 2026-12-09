@@ -517,13 +517,29 @@ tasks:
     agent_tokens: 409293
     agent_model: opus
   - id: T-026
-    title: "sin tokens"
-    description: "Parece ser que cuando claude se queda sin tokens, el pc no se apaga. Esto se debería mirar, porque realmente no esta haciendo nada sino esperando a tener más tokens pero una vez llega la hora de tenerlos tampoco lo sabrá no? Creo que si se queda sin tokens es que deje la tarea en pendiente con problema como ahora y que se apage el pc como siempre"
+    title: "Mini PC colgado al apagarse (no eran los tokens)"
+    description: "El mini PC parecía no apagarse tras quedarse Claude sin tokens y no recogía tareas nuevas. Averiguar qué pasó, arreglarlo y evitar que vuelva a quedarse bloqueado sin que nadie se entere."
+    why: "El 09/12 a las 12:55 T-035e se quedó sin uso de 5 h; desde entonces el mini PC no respondía y T-026/T-035e esperaron dos horas en cola."
     status: revision
+    priority: alta
+    area: agente
     created: 2026-12-09
     updated: 2026-12-09
-    agent: error
-    agent_notes: "09/12 15:11 · Terminó con problemas. La has parado desde el tablero.\n\n(No hay cambios: no he abierto pull request.)\n\n(Modelo: opus)"
-    agent_session: "851329b9-666c-44bf-9893-4d8a1f7ff74f"
-    agent_branch: agente/t-026-sin-tokens
-    agent_model: opus
+    notes: "Causa: no fueron los tokens. Al quedarse sin uso, el agente dejó T-035e con error (bien) y a las 12:58 minipc-apagado-inactivo lo apagó como siempre. El apagado llegó hasta el final pero se colgó al cortar la corriente: LED encendido, sin red, sordo al WoL del NAS (14:45 y 15:03) y al botón. Primer cuelgue en 35 arranques; no queda rastro de la causa (el journal se para antes). Se apagó a mano con 5 s de botón a las 15:09.
+
+Arreglos: (1) mini PC (dhexen/test a7f1e92): watchdog iTCO_wdt, systemd lo alimenta (se reinicia solo si se congela) y queda armado hasta el corte de corriente (watchdog.stop_on_reboot=0 en GRUB, vale desde el próximo arranque): si el apagado se vuelve a colgar, a los 2 min se reinicia, recoge lo que haya y vuelve a apagarse. Antes de apagarse mira si el tablero puso tareas en cola hace menos de 10 min. (2) NAS: tras cada WoL comprueba con ping que el mini PC responde, repite el WoL y a los 12 min avisa por ntfy «El mini PC no se enciende». Aplicado y probado (aviso de prueba enviado).
+
+Lo que pedías de los tokens ya pasa así: la tarea queda con problema (con la hora de renovación en el informe) y el PC se apaga."
+    subtasks:
+      - title: "Watchdog del mini PC armado hasta el corte de corriente"
+        status: hecho
+      - title: "No apagarse si hay tareas recién puestas en cola"
+        status: hecho
+      - title: "NAS: repetir WoL y avisar por ntfy si el mini PC no responde"
+        status: hecho
+      - title: "Comprobar tras el próximo arranque que stop_on_reboot vale 0"
+        status: pendiente
+        notes: "cat /sys/module/watchdog/parameters/stop_on_reboot en el mini PC"
+      - title: "Decidir: probar que el watchdog reinicia la placa de verdad"
+        status: pendiente
+        notes: "Con el mini PC sin tareas, provocar que no se alimente el watchdog y ver que se reinicia solo en unos 2 min. Reinicia el equipo."

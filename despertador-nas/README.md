@@ -12,6 +12,12 @@ Para volver a encenderlo cuando hay trabajo, sin depender del portátil:
 2. El NAS (D-Link DNS-320L con [Alt-F](https://sourceforge.net/projects/alt-f/) 1.0) lee ese archivo cada 3 min con
    la API de GitHub, sin token, y si la hora es más nueva que la última vista manda el paquete Wake-on-LAN
    (`ether-wake`). Si el mini PC ya está encendido, lo ignora.
+3. Después de cada WoL comprueba con ping (`IP`) que el mini PC responde. Si no, repite el WoL en cada vuelta, a los
+   `AVISO_MIN` (12) min avisa al móvil por ntfy («El mini PC no se enciende»: si tiene el LED encendido está colgado,
+   botón 5 s y volver a pulsar) y a los `INSISTIR_MIN` (60) deja de insistir hasta la próxima señal. Cuando vuelve a
+   responder lo dice también. Estado en `/tmp/despertar.pendiente`. Es por el 09/12/2026: el mini PC se colgó al
+   apagarse y las tareas esperaron dos horas sin que nadie se enterase (en el mini PC hay además un watchdog que lo
+   reinicia si pasa otra vez: `minipc/README.md` de `dhexen/test`).
 
 ## IPs fijas
 
@@ -24,7 +30,8 @@ fuera del rango que reparte el DHCP del router (192.168.1.128-253), con el route
 
 ## Instalación en el NAS
 
-- Archivos en `/mnt/sda2/tablero-despertar/` (disco del NAS): `despertar.sh`, `despertar.conf`, `arranque.sh`.
+- Archivos en `/mnt/sda2/tablero-despertar/` (disco del NAS): `despertar.sh`, `despertar.conf`, `arranque.sh` y
+  `despertar.ntfy` (`NTFY_TOPIC=…`, el mismo tema que el agente; solo en el NAS porque este repo es público).
 - `/etc/misc.conf` tiene `USER_SCRIPT="/mnt/sda2/tablero-despertar/arranque.sh"` (guardado en la flash con
   `/usr/sbin/loadsave_settings -sf`). Al arrancar copia los scripts a `/tmp` (para no despertar los discos) y añade la
   línea de cron.
