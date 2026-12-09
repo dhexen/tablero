@@ -490,7 +490,7 @@ tasks:
     status: en_curso
     related: T-023
     updated: 2026-12-09
-    agent: cola
+    agent: trabajando
   - id: T-024
     title: "Git credenciales"
     description: "Desde el PC del agente tampoco se puede hacer push a dhexen/modelos (../dhexen__modelos: «could not read Username»): los cambios en ese repo se dejan en una rama local del clon y alguien con credenciales tiene que subirlos."
