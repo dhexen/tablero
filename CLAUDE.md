@@ -50,6 +50,7 @@ Lo aprendido en tareas anteriores de este repo (lo apunta el agente del tablero 
 - /tmp se borra entre sesiones del agente: el venv de pyflakes en /tmp/pf hay que recrearlo cada vez.
 - Para probar funciones de index.html que usan jsyaml (setTaskFields…): `npm install js-yaml@4` en una carpeta de /tmp, copiar a un .js los trozos de index.html que hacen falta (ALIASES, fold, normStatus, unquoteYaml, setTaskFields, la función a probar) con `const jsyaml=require('js-yaml')` y un today
 - En el PC del agente no hay credenciales en las copias de los repos (`git fetch` falla con «could not read Username»): para leer el tablero de otro repo usar `git show origin/main:.board/tasks.yaml` en su copia (puede ir algo atrasada). python3 del sistema no trae yaml: `python3 -m venv /tmp/py && /t
+- El mini PC se instaló de cero el 07/12/2026: las conversaciones de Claude y el journal anteriores están en el portátil (`ssh portatil`, agente parado allí), con las mismas rutas de repos que el mini PC.
 <!-- notas del agente: fin -->
 
 <!-- modelos: inicio (lo mantiene el agente del tablero) -->
