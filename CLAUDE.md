@@ -46,6 +46,8 @@ Lo aprendido en tareas anteriores de este repo (lo apunta el agente del tablero 
 - Para probar código del agente que trabaja con varias copias de repos: crear remotos bare en una ruta que contenga «github.com/<dueño>/<repo>.git» (p. ej. /tmp/x/r/github.com/dhexen/modelos.git), clonarlos en <workdir>/repos/<dueño>__<repo> y sustituir create_pr, notify y commit_board (aplicando set_
 - Para probar funciones JS de index.html que llaman a GitHub: copiar el trozo entre dos comentarios /* … */ a un .js con un gh() falso y ejecutarlo con node.
 - /tmp se borra entre sesiones del agente: el venv de pyflakes en /tmp/pf hay que recrearlo cada vez.
+- Para probar funciones de index.html que usan jsyaml (setTaskFields…): `npm install js-yaml@4` en una carpeta de /tmp, copiar a un .js los trozos de index.html que hacen falta (ALIASES, fold, normStatus, unquoteYaml, setTaskFields, la función a probar) con `const jsyaml=require('js-yaml')` y un today
+- En el PC del agente no hay credenciales en las copias de los repos (`git fetch` falla con «could not read Username»): para leer el tablero de otro repo usar `git show origin/main:.board/tasks.yaml` en su copia (puede ir algo atrasada). python3 del sistema no trae yaml: `python3 -m venv /tmp/py && /t
 <!-- notas del agente: fin -->
 
 <!-- modelos: inicio (lo mantiene el agente del tablero) -->
