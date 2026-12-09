@@ -770,7 +770,7 @@ def current_block(d, default, tid):
 # Campos de la tarea que son del tablero y del agente, no de la petición: Claude no los ve (como en VS Code, donde
 # solo le llega lo que pides). Los informes anteriores (agent_notes) ya están en su conversación si la retoma.
 INTERNAL_FIELDS = ("agent", "agent_notes", "agent_session", "agent_branch", "agent_cost", "agent_tokens", "agent_model",
-                   "agent_stop", "agent_request", "pr", "model", "updated", "status")
+                   "agent_stop", "agent_request", "pr", "pr_otros", "model", "updated", "status")
 
 
 def for_claude(block):
@@ -1572,8 +1572,9 @@ def sibling_repos(cfg, repo):
 
 def publish_siblings(cfg, repo, tid, title, branch, report):
     """Si Claude ha trabajado en la copia de otro repo con una rama del mismo nombre que la de la tarea (ver RULES),
-    la sube con las credenciales del agente y abre su pull request allí. Devuelve líneas para el informe."""
-    lines = []
+    la sube con las credenciales del agente y abre su pull request allí. Devuelve (líneas para el informe, enlaces a
+    los pull requests): el tablero los fusiona junto con el de la tarea al pasarla a «Hecho» (campo pr_otros)."""
+    lines, urls = [], []
     for other, sd in sibling_repos(cfg, repo):
         if git(sd, "rev-parse", "--verify", "-q", f"refs/heads/{branch}", check=False).returncode != 0:
             continue
@@ -1598,6 +1599,8 @@ def publish_siblings(cfg, repo, tid, title, branch, report):
                         f"Informe de la tarea:\n\n{report}")
                 url = create_pr(cfg, other, sd, obase, branch, f"{tid} ({repo.split('/')[1]}): {title}", body)
                 lines.append(f"- {other}: {ahead} commit(s) en la rama `{branch}`, pull request: {url}")
+                if re.search(r"/pull/\d+$", url):
+                    urls.append(url)
             # La copia se deja libre: sin el worktree de la tarea y en su rama principal.
             for wt in wts:
                 if os.path.realpath(wt) == os.path.realpath(sd):
@@ -1608,16 +1611,16 @@ def publish_siblings(cfg, repo, tid, title, branch, report):
             log(f"{repo} {tid}: no he podido subir la rama {branch} de {other}: {e}")
             lines.append(f"- {other}: no he podido subir la rama `{branch}` ({' '.join(str(e).split())[-300:]}). Está en {sd}; "
                          f"súbela con `git -C {sd} push -u origin {branch}`.")
-    return lines
+    return lines, urls
 
 
 def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, use, model=None, session=None,
            learned=None, new_tasks=None):
     try:
-        others = publish_siblings(cfg, repo, tid, title, branch, report)
+        others, other_prs = publish_siblings(cfg, repo, tid, title, branch, report)
     except Exception as e:
         log(f"{repo} {tid}: no he podido mirar las copias de otros repos: {e}")
-        others = []
+        others, other_prs = [], []
     if others:
         report += "\n\nCambios en otros repos (los ha subido el agente):\n" + "\n".join(others)
     ahead = save_branch(d, base, tid, "cambios sin commit", branch)
@@ -1626,7 +1629,8 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
         git(d, "push", "-q", "-u", "origin", branch)
         pr = create_pr(cfg, repo, d, base, branch, f"{tid}: {title}", report)
     else:
-        report += "\n\n(No hay cambios: no he abierto pull request.)"
+        report += ("\n\n(En este repo no hay cambios: solo los pull requests de otros repos de arriba.)" if others
+                   else "\n\n(No hay cambios: no he abierto pull request.)")
     if learned:
         try:
             added = save_learned_notes(cfg, repo, d, base, tid, clean_notes(learned.get("aprendizajes")),
@@ -1657,9 +1661,15 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
     stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
     notes = f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. {report}"[:REPORT_MAX] + steps_block()
 
+    def pr_otros(text):
+        """Pull requests en otros repos (también los de ejecuciones anteriores): el tablero los fusiona al pasar a «Hecho»."""
+        prev = (get_field(*task_in(text, tid), "pr_otros") or "").split()
+        return " ".join(dict.fromkeys(prev + other_prs)) or None
+
     def changes(text):
-        keep = bool(pr) or not ok   # para pedir cambios o reintentar donde se quedó
-        ch = {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": with_history(text, tid, notes),
+        prs = pr_otros(text)
+        keep = bool(pr) or bool(prs) or not ok   # para pedir cambios o reintentar donde se quedó
+        ch = {"pr_otros": prs,"status": "revision", "agent": "hecho" if ok else "error", "pr": pr, "agent_notes": with_history(text, tid, notes),
               "agent_session": session if keep else None, "agent_branch": branch if keep else None,
               "agent_request": None, "agent_stop": None, "updated": today(), **usage_fields(text, tid, use)}
         if model:
@@ -1673,8 +1683,9 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, subs, us
         log(f"{repo} {tid}: no he podido guardar el informe completo ({e}); guardo lo esencial")
         commit_board(d, default, tid,
                      lambda text: {"status": "revision", "agent": "hecho" if ok else "error", "pr": pr,
-                                   "agent_session": session if pr or not ok else None,
-                                   "agent_branch": branch if pr or not ok else None,
+                                   "pr_otros": pr_otros(text),
+                                   "agent_session": session if pr or other_prs or not ok else None,
+                                   "agent_branch": branch if pr or other_prs or not ok else None,
                                    "agent_request": None, "agent_stop": None, "updated": today(), **usage_fields(text, tid, use),
                                    "agent_notes": with_history(text, tid, f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. No he "
                                                   "podido guardar aquí el informe completo: está en el pull request.")},
@@ -2012,6 +2023,11 @@ def ensure_model_guides(cfg):
 UPDATE_MARK = os.path.join(os.path.dirname(CONFIG_PATH), ".reinicio-por-actualizacion")
 
 
+def can_push(d):
+    """Push de prueba (--dry-run: no escribe nada) de una rama que no existe; falla si el token no da escritura."""
+    return git(d, "push", "--dry-run", "-q", "origin", "HEAD:refs/heads/agente/comprobar-acceso", check=False, timeout=60)
+
+
 def startup_report(cfg):
     """Comprueba el acceso a GitHub al arrancar y avisa por ntfy (salvo tras una autoactualización si todo va bien)."""
     # Tras arrancar el PC la red tarda unos segundos: espero hasta 5 minutos a poder resolver github.com.
@@ -2029,6 +2045,8 @@ def startup_report(cfg):
         try:
             d = ensure_clone(cfg, repo)
             p = git(d, "ls-remote", "-q", "--heads", "origin", check=False, timeout=60)
+            if p.returncode == 0:   # leer no basta (los repos públicos se leen sin token): ¿puede hacer push?
+                p = can_push(d)
             if p.returncode != 0:
                 bad.append(f"{repo.split('/')[1]}: {((p.stderr or '').strip().splitlines() or ['?'])[-1]}"[:160])
         except Exception as e:
