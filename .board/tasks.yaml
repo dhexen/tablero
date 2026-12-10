@@ -201,7 +201,7 @@ tasks:
     title: "Bloquear el paso a Hecho si fallan las comprobaciones"
     description: "Que el tablero no fusione un pull request con comprobaciones en rojo o sin acabar, y ofrezca abrirlo, pedir al PC que lo arregle o fusionar de todas formas. Además, comprobaciones propias del repo: sintaxis de index.html y del agente, y tests del bloqueo."
     why: "Hoy no se ejecuta ninguna prueba en GitHub al subir un cambio: un fallo puede llegar a Hecho (y publicarse) sin que nadie lo vea."
-    status: revision
+    status: hecho
     pr: https://github.com/dhexen/tablero/pull/24
     notes: "10/12: hecho en el pull request #24, con 11 pruebas del tablero en Chrome y GitHub simulado. El bloqueo empieza a funcionar al pasar esta tarea a Hecho."
     priority: alta
