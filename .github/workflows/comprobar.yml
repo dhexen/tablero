@@ -1,0 +1,41 @@
+# Comprobaciones de cada cambio. Si algo falla, el tablero no fusiona el pull request al pasar la tarea a Hecho.
+# No usa secretos ni toca ningún repo: las pruebas del navegador llevan un GitHub simulado.
+name: Comprobar
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore: [".board/**"]
+
+concurrency:
+  group: comprobar-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  comprobar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+      - name: Python sin errores (sintaxis y nombres sin definir)
+        run: |
+          pip install -q pyflakes
+          python3 -m compileall -q agente despertador-nas
+          python3 -m pyflakes agente/*.py despertador-nas/*.py
+      - name: Scripts de bash
+        if: ${{ !cancelled() }}
+        run: for f in agente/*.sh despertador-nas/*.sh; do bash -n "$f" || exit 1; done
+      - name: El tablero en el navegador
+        if: ${{ !cancelled() }}
+        working-directory: tests
+        run: npm ci --no-audit --no-fund && npm test

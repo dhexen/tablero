@@ -934,7 +934,7 @@ function otherPRs(v) {
 /* Fusiona el pull request de la tarea y los que el agente abrió en otros repos (pr_otros). Si uno falla, los ya
    fusionados se quedan así: al volver a pasarla a «Hecho» se ven como «ya fusionado» y se sigue con el resto.
    Devuelve { merged, already, none, count } o lanza un error con .reason para ofrecer opciones. */
-async function mergeTaskPR(repo, t) {
+async function mergeTaskPR(repo, t, ignoreChecks) {
   const refs = [];
   const own = await prNumber(repo, t);
   if (own) refs.push(own);
@@ -943,9 +943,36 @@ async function mergeTaskPR(repo, t) {
     if (!refs.some((r) => r.repo === m[1] && r.number === Number(m[2]))) refs.push({ repo: m[1], number: Number(m[2]) });
   }
   if (!refs.length) return { none: true };
+  // Antes de fusionar nada: con varios pull requests, si uno está en rojo no se fusiona ninguno.
+  if (!ignoreChecks) for (const ref of refs) await requireChecks(ref);
   let merged = 0;
   for (const ref of refs) if ((await mergeOnePR(ref)).merged) merged++;
   return merged ? { merged: true, count: refs.length } : { already: true, count: refs.length };
+}
+/* Comprobaciones de GitHub (Actions, Vercel…) del pull request: si alguna falla o no ha acabado, lanza un error con
+   .reason «comprobaciones» (y .checks: «fallo», «pendiente» o «dudoso»). Se mira `mergeable_state`, que viene con el
+   propio pull request y no pide permisos nuevos al token: «unstable» = se puede fusionar, pero hay algo en rojo o sin
+   acabar. Los nombres salen de Actions; si el token no puede leerlas, el aviso es general. */
+const CHECKS_WAIT = 1500;
+async function requireChecks(ref) {
+  let pr;
+  for (let i = 0; i < 5; i++) {
+    pr = await gh("GET", `${ref.repo}/pulls/${ref.number}`);
+    if (!pr.ok || pr.data.merged || pr.data.state === "closed") return;   // mergeOnePR dirá lo que pase
+    if (pr.data.mergeable_state && pr.data.mergeable_state !== "unknown") break;   // GitHub aún lo está calculando
+    if (i < 4) await new Promise((r) => setTimeout(r, CHECKS_WAIT));
+  }
+  const st = pr.data.mergeable_state;
+  if (st && st !== "unknown" && st !== "unstable") return;
+  const fail = (checks, msg) => { const e = new Error(msg); e.reason = "comprobaciones"; e.checks = checks; e.url = `https://github.com/${ref.repo}/pull/${ref.number}/checks`; throw e; };
+  const which = `del pull request #${ref.number} de ${ref.repo.split("/")[1]}`;
+  if (st !== "unstable") fail("dudoso", `GitHub todavía no sabe decir cómo están las comprobaciones ${which}. Prueba otra vez en un momento.`);
+  const r = await gh("GET", `${ref.repo}/actions/runs?head_sha=${pr.data.head && pr.data.head.sha}&per_page=50`);
+  const runs = r.ok && Array.isArray(r.data.workflow_runs) ? r.data.workflow_runs : [];
+  const bad = [...new Set(runs.filter((x) => x.status === "completed" && !["success", "neutral", "skipped"].includes(x.conclusion)).map((x) => x.name))];
+  if (bad.length) fail("fallo", `Han fallado las comprobaciones ${which}: ${bad.join(", ")}.`);
+  if (runs.some((x) => x.status !== "completed")) fail("pendiente", `Las comprobaciones ${which} no han acabado. Suelen tardar unos minutos.`);
+  fail("dudoso", `Hay comprobaciones ${which} en rojo o sin acabar.`);
 }
 async function mergeOnePR(ref) {
   const url = `https://github.com/${ref.repo}/pull/${ref.number}`;
@@ -981,11 +1008,15 @@ function mergeOptions(repo, id, e) {
     h("div", { class: "head" }, h("span", null, `${id} · pasar a Hecho`), h("span", { class: "spacer" }),
       h("button", { class: "btn ghost expand", type: "button", "aria-pressed": "false", title: "Expandir a todo el ancho", onclick: toggleExpand }, "⤢ Expandir"),
       h("button", { class: "btn ghost close", type: "button", "aria-label": "Cerrar", onclick: closeTask }, "✕")),
-    h("h2", null, "No he podido fusionar el pull request"),
+    h("h2", null, e.reason === "comprobaciones" ? "El pull request no ha pasado las comprobaciones" : "No he podido fusionar el pull request"),
     h("p", null, e.message),
     section("¿Qué hago?", h("div", { class: "fail" },
-      e.url ? opt("Abrir el pull request", e.reason === "conflictos" ? "Resuelve los conflictos en GitHub y vuelve a pasarla a Hecho." : "Míralo o fusiónalo a mano en GitHub.", () => window.open(e.url, "_blank", "noopener"), true) : null,
+      e.reason === "comprobaciones" && e.checks !== "fallo" ? opt("Volver a intentarlo", "Mira otra vez cómo están y, si ya están bien, fusiona.", () => { closeTask(); doMove(repo, id, "hecho"); }, true) : null,
+      e.reason === "comprobaciones" ? opt("Ver las comprobaciones", "Abre en GitHub qué ha fallado.", () => window.open(e.url, "_blank", "noopener"), e.checks === "fallo")
+      : e.url ? opt("Abrir el pull request", e.reason === "conflictos" ? "Resuelve los conflictos en GitHub y vuelve a pasarla a Hecho." : "Míralo o fusiónalo a mano en GitHub.", () => window.open(e.url, "_blank", "noopener"), true) : null,
       e.reason === "conflictos" ? opt("Que el PC resuelva los conflictos", "Vuelve a la cola con esa petición, en la misma rama.", () => { closeTask(); doRequestChanges(repo, id, "El pull request tiene conflictos con la rama base: actualiza la rama con la base, resuelve los conflictos y comprueba que todo sigue funcionando."); }) : null,
+      e.reason === "comprobaciones" && e.checks !== "pendiente" ? opt("Que el PC lo arregle", "Vuelve a la cola con esa petición, en la misma rama.", () => { closeTask(); doRequestChanges(repo, id, `${e.message} Repite en local lo que hacen los workflows de .github/workflows (o el despliegue, si es lo que falla), busca la causa y arréglala sin quitar ni rebajar las comprobaciones.`); }) : null,
+      e.reason === "comprobaciones" ? opt("Fusionar de todas formas", "No hagas caso de las comprobaciones. Si el proyecto se publica solo, el fallo también.", () => { closeTask(); doMove(repo, id, "hecho", { ignoreChecks: true }); }) : null,
       opt("Pasar a Hecho sin fusionar", "Mueve la tarjeta y deja el pull request como está.", () => { closeTask(); doMove(repo, id, "hecho", { skipMerge: true }); }),
       opt("Dejarla como está", "No cambia nada.", closeTask)))));
   const dlg = $("task-dlg");
@@ -2244,7 +2275,7 @@ async function doMove(repo, id, to, opts = {}) {
       return;
     }
     toast(`Fusionando el pull request de ${id}…`);
-    try { merge = await mergeTaskPR(repo, t); }
+    try { merge = await mergeTaskPR(repo, t, opts.ignoreChecks); }
     catch (e) { if (e.reason) { mergeOptions(repo, id, e); return; } toast(e.message); return; }
   }
   toast(`Moviendo ${id} a ${label}…`);
