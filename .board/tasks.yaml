@@ -10,7 +10,7 @@
 #     updated: 2026-12-05
 project: tablero
 description: "Tablero kanban que lee .board/tasks.yaml de todos los repos vía la API de GitHub"
-updated: 2026-12-09
+updated: 2026-12-10
 tasks:
   - id: T-019
     title: "Rematar el paso del agente al mini PC"
@@ -197,3 +197,19 @@ tasks:
     notes: "Por revisar: que en la columna «Hecho» sigan saliendo todas las tareas (las archivadas, solo para consultar) y que la próxima tarea del PC empiece con Sonnet."
     created: 2026-12-09
     updated: 2026-12-09
+  - id: T-028
+    title: "Bloquear el paso a Hecho si fallan las comprobaciones"
+    description: "Que el tablero no fusione un pull request con comprobaciones en rojo o sin acabar, y ofrezca abrirlo, pedir al PC que lo arregle o fusionar de todas formas. Además, comprobaciones propias del repo: sintaxis de index.html y del agente, y tests del bloqueo."
+    why: "Hoy no se ejecuta ninguna prueba en GitHub al subir un cambio: un fallo puede llegar a Hecho (y publicarse) sin que nadie lo vea."
+    status: en_curso
+    priority: alta
+    area: pruebas
+    created: 2026-12-10
+    updated: 2026-12-10
+    subtasks:
+      - title: "Bloqueo al pasar a Hecho (sin permisos nuevos en el token)"
+        status: pendiente
+      - title: "Comprobaciones del propio repo en cada pull request"
+        status: pendiente
+      - title: "Prueba en navegador de crear y mover una tarea, con GitHub simulado"
+        status: pendiente
