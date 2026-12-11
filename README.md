@@ -1,8 +1,8 @@
 # tablero
 
-Tablero kanban de las tareas de tus repos. Cada repo tiene su `.board/tasks.yaml` y la página (GitHub Pages) los lee y los edita con la API de GitHub. El agente de `agente/` trabaja solo en las tareas que pasas a «En curso».
+Tablero kanban de las tareas de tus repos. Cada repo tiene su `.board/tasks.yaml` y la página (GitHub Pages) los lee y los edita con la API de GitHub. El agente de `agente/` abre en el mini PC una conversación de Claude por cada tarea: al crearla prepara el plan, al pasarla a «En curso» la hace, y tú revisas y das el visto bueno. Ver [agente/README.md](agente/README.md).
 
-**Adjuntos:** al crear una tarea, al pedir cambios o al responder las preguntas del agente (también pegando capturas con Ctrl+V) se pueden subir archivos (máx. 5 MB). Van a `.board/adjuntos/<id>/` del repo, así que en un repo público serían públicos; el agente se los pasa a Claude.
+**Adjuntos:** al crear una tarea o al contestar (también pegando capturas con Ctrl+V) se pueden subir archivos (máx. 5 MB). Van a `.board/adjuntos/<id>/` del repo, así que en un repo público serían públicos; el agente se los pasa a Claude.
 
 ## Seguridad
 
