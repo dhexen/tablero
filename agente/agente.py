@@ -932,7 +932,7 @@ def publish_live(cfg, force=False):
             except ValueError:
                 pass
             tareas.append(d)
-        files = {"estado.json": {"updated": now_iso(), "tareas": tareas}}
+        files = {"estado.json": {"updated": now_iso(), "version": VERSION["commit"], "tareas": tareas}}
         for d in tareas:
             if d.get("sesion"):
                 d["conversacion"] = conv_file(d["repo"], d["id"])
@@ -970,13 +970,17 @@ def publish_live(cfg, force=False):
         log(f"No he podido publicar el estado del PC: {e}")
 
 
+VERSION = {"commit": None}   # último commit de agente/ con el que arrancó este programa
+
+
 def live_publisher(cfg):
-    """Hilo que sube el estado cada 30 s si cambió, y cada minuto mientras haya tareas (para ver que el PC sigue vivo)."""
+    """Hilo que sube el estado cada 30 s si cambió; y sin cambios, cada minuto con tareas o cada 5 sin ellas, para que
+    el tablero sepa que el PC sigue encendido."""
     while True:
         time.sleep(10)
         with LIVE["lock"]:
             busy = bool(LIVE["tasks"])
-            if busy and time.time() - LIVE["pushed"] > 60:
+            if time.time() - LIVE["pushed"] > (60 if busy else 300):
                 LIVE["dirty"] = True
         publish_live(cfg)
 
@@ -1957,6 +1961,7 @@ def main():
         except Exception as e:
             log(f"Error inesperado: {e}\n{traceback.format_exc()}")
         return
+    VERSION["commit"] = git(HERE, "log", "-1", "--format=%H", "--", ".", check=False).stdout.strip() or None
     threading.Thread(target=live_publisher, args=(cfg,), daemon=True).start()
     publish_live(cfg, force=True)   # al arrancar no hay nada en marcha: que el tablero no muestre tareas fantasma
     archived_on = ""                # día en que se archivaron las tareas hechas por última vez

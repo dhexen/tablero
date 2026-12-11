@@ -72,6 +72,7 @@ a{color:var(--accent)}
 .usage .ubar span{display:block;height:100%;background:var(--s-hecho)}
 .usage .uw.mid .ubar span{background:var(--s-revision)}
 .usage .uw.hi .ubar span{background:var(--err-ink)}
+.usage .pcst{white-space:nowrap}
 .usage .up{color:var(--ink);font-weight:500}
 .usage small{font-size:12px}
 .top h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em}
@@ -286,6 +287,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   .usage{order:5;flex:1 1 100%;display:grid;grid-template-columns:1fr 1fr;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
   .usage .ut{grid-column:1/-1;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
   .usage > small{grid-column:1/-1;margin-top:-4px}
+  .usage .pcst{grid-column:1/-1}
   .usage .uw{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:2px 8px;min-width:0}
   .usage .uw > span:first-child{font-size:13px;color:var(--muted)}
   .usage .up{font-size:24px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
@@ -1803,7 +1805,14 @@ async function loadUsage() {
       return res.ok ? await res.json() : null;
     } catch (_) { return undefined; }
   };
-  const [u, l] = await Promise.all([get("uso.json"), get("estado.json")]);
+  const latest = async () => {   // último cambio del programa del PC, para saber si el suyo está al día
+    try {
+      const res = await fetch(`https://api.github.com/repos/${repo}/commits?path=agente&per_page=1`, { headers: ghHeaders(config.token, false), cache: "no-store" });
+      return res.ok ? ((await res.json())[0] || {}).sha || null : null;
+    } catch (_) { return null; }
+  };
+  const [u, l, v] = await Promise.all([get("uso.json"), get("estado.json"), latest()]);
+  state.pcLatest = v;
   if (u !== undefined) state.usage = u;
   if (l !== undefined) state.live = l;
 }
@@ -1943,10 +1952,24 @@ function minutesAgo(d) {
   if (m < 48 * 60) return `hace ${Math.round(m / 60)} h`;
   return `hace ${Math.round(m / 1440)} días`;
 }
+/* «Mini PC: encendido · al día». El PC publica al menos cada 5 min mientras está encendido. */
+const PC_OFF_MIN = 15;
+function pcStatus() {
+  const l = state.live, mins = l && l.updated ? minsSince(l.updated) : null;
+  if (mins == null) return null;
+  const on = mins < PC_OFF_MIN;
+  const old = l.version && state.pcLatest && l.version !== state.pcLatest;
+  const version = !l.version || !state.pcLatest ? "" : !old ? "al día" : on ? "actualización en camino" : "se actualizará al encenderse";
+  return h("span", { class: "pcst", title: `Última señal del mini PC: ${minutesAgo(new Date(l.updated))}.${old ? " Si está trabajando, se actualiza al acabar." : ""}` },
+    h("span", { class: "ut" }, "Mini PC"), ` ${on ? "encendido" : "apagado"}`, version ? ` · ${version}` : "");
+}
 function renderUsage() {
   const box = $("usage"); box.replaceChildren();
   const u = state.usage;
-  if (!u || state.demo) return;
+  if (state.demo) return;
+  const pc = pcStatus();
+  if (pc) box.append(pc);
+  if (!u) return;
   const hm = (d) => d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
   const win = (key, label) => {
     const w = u[key];
@@ -2171,7 +2194,7 @@ async function doMove(repo, id, to, opts = {}) {
 setInterval(async () => {
   if (document.hidden || state.loading || state.demo) return;
   const busy = state.projects.some((p) => p.tasks.some((t) => t.agent === "trabajando"));
-  if (!busy && Date.now() - (state.usageAt || 0) < 600000) return;
+  if (!busy && Date.now() - (state.usageAt || 0) < 300000) return;
   state.usageAt = Date.now();
   await loadUsage(); renderUsage();
   if (busy) { renderBoard(); refreshLiveViews(); refreshOpenConvs(); }
