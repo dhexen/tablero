@@ -44,6 +44,8 @@ function github(method, path, body) {
     const st = states.length > 1 ? states.shift() : states[0];
     return ok({ state: "open", merged: false, draft: false, mergeable: st === "unknown" ? null : st !== "dirty", mergeable_state: st, head: { ref: "agente/x", sha: "abc", repo: { full_name: m[1] } }, base: { ref: "main" } });
   }
+  if (path === "/repos/prueba/tablero/contents/estado.json") return G.pc ? ok(G.pc) : ok({}, 404);
+  if (path === "/repos/prueba/tablero/commits") return ok([{ sha: "nuevo" }]);
   return ok({}, 404);
 }
 
@@ -91,6 +93,18 @@ const until = async (fn, what) => { for (let i = 0; i < 100; i++) { if (await fn
 test("enseña las tareas sin errores de JavaScript", async () => {
   const text = await page.evaluate(() => document.body.innerText);
   assert.match(text, /Con pull request/); assert.match(text, /Sin empezar/);
+  assert.deepEqual(errors, []);
+});
+test("dice si el mini PC está encendido y al día", async () => {
+  const say = async (version, mins) => {
+    G.pc = { updated: new Date(Date.now() - mins * 60000).toISOString(), version, tareas: [] };
+    await page.evaluate(async () => { config.repos = ["prueba/demo", "prueba/tablero"]; await loadUsage(); renderUsage(); });
+    return page.evaluate(() => document.querySelector(".pcst").textContent);
+  };
+  assert.equal(await say("nuevo", 1), "Mini PC encendido · al día");
+  assert.equal(await say("viejo", 1), "Mini PC encendido · actualización en camino");
+  assert.equal(await say("viejo", 90), "Mini PC apagado · se actualizará al encenderse");
+  assert.equal(await say(undefined, 90), "Mini PC apagado");
   assert.deepEqual(errors, []);
 });
 test("crear una tarea la guarda en el repo", async () => {
