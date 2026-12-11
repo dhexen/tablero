@@ -87,6 +87,9 @@ a{color:var(--accent)}
 .banner{background:var(--warn-bg);color:var(--warn-ink);border-radius:8px;padding:10px 14px;font-size:14px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
 .banner strong{font-weight:600}
 .banner button{margin-left:auto}
+.banner.harness button{margin-left:0}
+.banner.harness details{flex-basis:100%}
+.banner.harness + .banner{margin-top:8px}
 
 /* Franja de proyectos */
 .projects{display:flex;flex-wrap:wrap;gap:8px}
@@ -762,7 +765,8 @@ function appendTask(text, fields, archived = []) {
   const block = [`${indent}- id: ${id}`, `${f}title: ${q(fields.title)}`];
   if (fields.description) block.push(`${f}description: ${q(fields.description)}`);
   if (fields.why) block.push(`${f}why: ${q(fields.why)}`);
-  block.push(`${f}status: pendiente`);
+  block.push(`${f}status: ${fields.launch ? "en_curso" : "pendiente"}`);
+  if (fields.launch) block.push(`${f}agent: cola`);
   if (fields.plan) block.push(`${f}agent: cola`);   // el PC prepara el plan
   if (fields.priority) block.push(`${f}priority: ${fields.priority}`);
   if (fields.area) block.push(`${f}area: ${q(fields.area)}`);
@@ -890,9 +894,9 @@ async function moveTask(repo, id, to, merged) {
     // Pasarla a «en curso» desde el tablero = encargársela al PC.
     // Desde «pendiente» sigue la conversación en la que se preparó el plan; desde «hecho» empieza otra.
     if (to === "en_curso" && from !== "en_curso") {
-      Object.assign(changes, { agent: "cola", agent_stop: null }, from === "hecho" ? { agent_session: null, agent_branch: null, agent_request: null } : {});
+      Object.assign(changes, { agent: "cola", agent_stop: null, agent_merge: null }, from === "hecho" ? { agent_session: null, agent_branch: null, agent_request: null } : {});
       queued = true;
-    } else if (to !== "en_curso" && agent === "cola") Object.assign(changes, { agent: null, agent_request: null, agent_stop: null });   // sacarla de la cola
+    } else if (to !== "en_curso" && agent === "cola") Object.assign(changes, { agent: null, agent_request: null, agent_stop: null, agent_merge: null });   // sacarla de la cola
     if (merged) Object.assign(changes, { agent_session: null, agent_branch: null });
     if (from === to && !queued) return { text, queued, unchanged: true };
     let out = setTaskFields(text, id, changes);
@@ -931,6 +935,24 @@ async function prNumber(repo, t) {
 function otherPRs(v) {
   return String(v || "").split(/\s+/).filter((u) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(u));
 }
+/* La rama de la tarea sin pull request (el PC no pudo abrirlo): lo abre, si tiene algo que fusionar. */
+async function createTaskPR(repo, t) {
+  const fail = (msg) => { const e = new Error(msg); e.reason = "otro"; e.url = `https://github.com/${repo}/tree/${t.agentBranch}`; throw e; };
+  const all = await gh("GET", `${repo}/pulls?state=all&head=${encodeURIComponent(repo.split("/")[0] + ":" + t.agentBranch)}`);
+  if (!all.ok) fail(`GitHub respondió con el error ${all.status} al buscar el pull request.`);
+  const last = Array.isArray(all.data) ? all.data[0] : null;
+  if (last && last.merged_at) return null;
+  if (last) return { repo, number: last.number };
+  const info = await gh("GET", repo);
+  if (!info.ok) fail(`GitHub respondió con el error ${info.status}.`);
+  const cmp = await gh("GET", `${repo}/compare/${encodeURIComponent(info.data.default_branch)}...${encodeURIComponent(t.agentBranch)}`);
+  if (cmp.status === 404) return null;   // la rama no llegó a subirse: no hay nada que fusionar
+  if (!cmp.ok) fail(`GitHub respondió con el error ${cmp.status} al mirar la rama.`);
+  if (!cmp.data.ahead_by) return null;
+  const pr = await gh("POST", `${repo}/pulls`, { title: `${t.id}: ${t.title}`, head: t.agentBranch, base: info.data.default_branch });
+  if (!pr.ok) fail(`No he podido abrir el pull request: ${pr.data.message || "error " + pr.status}.`);
+  return { repo, number: pr.data.number };
+}
 /* Fusiona el pull request de la tarea y los que el agente abrió en otros repos (pr_otros). Si uno falla, los ya
    fusionados se quedan así: al volver a pasarla a «Hecho» se ven como «ya fusionado» y se sigue con el resto.
    Devuelve { merged, already, none, count } o lanza un error con .reason para ofrecer opciones. */
@@ -941,6 +963,10 @@ async function mergeTaskPR(repo, t) {
   for (const u of t.prOthers || []) {
     const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(u);
     if (!refs.some((r) => r.repo === m[1] && r.number === Number(m[2]))) refs.push({ repo: m[1], number: Number(m[2]) });
+  }
+  if (!own && t.agentBranch) {
+    const pr = await createTaskPR(repo, t);
+    if (pr) refs.push(pr);
   }
   if (!refs.length) return { none: true };
   let merged = 0;
@@ -964,13 +990,19 @@ async function mergeOnePR(ref) {
     if (r.ok || r.status !== 405 || !/not allowed/i.test(r.data.message || "")) break;
   }
   if (r.status === 403 || r.status === 404) fail("permiso", "El token no tiene permiso para fusionar. Dale «Pull requests: Read and write» y «Contents: Read and write» y vuelve a pegarlo en Configurar.");
-  if (r.status === 409) fail("conflictos", `El pull request #${ref.number} ha cambiado o tiene conflictos.`);
+  if (r.status === 409 || (r.status === 405 && /not mergeable|conflict/i.test(r.data.message || ""))) fail("conflictos", `El pull request #${ref.number} ha cambiado o tiene conflictos.`);
   if (!r.ok) fail("otro", `GitHub no lo fusiona: ${r.data.message || "error " + r.status}.`);
   // La rama del agente ya no sirve: se borra (solo las suyas y del mismo repo).
   const head = pr.data.head || {};
   if (/^agente\//.test(head.ref || "") && head.repo && head.repo.full_name === ref.repo)
     await gh("DELETE", `${ref.repo}/git/refs/heads/${head.ref.split("/").map(encodeURIComponent).join("/")}`).catch(() => {});
   return { merged: true, url };
+}
+async function reopenAndMerge(repo, id, url) {
+  const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url || "");
+  const r = m ? await gh("PATCH", `${m[1]}/pulls/${m[2]}`, { state: "open" }).catch((e) => ({ data: { message: e.message } })) : { data: {} };
+  if (!r.ok) { toast(`No he podido reabrirlo: ${r.data.message || "error " + r.status}`); return; }
+  doMove(repo, id, "hecho");
 }
 /* Si no se puede fusionar, opciones en vez de un error sin salida. */
 function mergeOptions(repo, id, e) {
@@ -984,9 +1016,10 @@ function mergeOptions(repo, id, e) {
     h("h2", null, "No he podido fusionar el pull request"),
     h("p", null, e.message),
     section("¿Qué hago?", h("div", { class: "fail" },
-      e.url ? opt("Abrir el pull request", e.reason === "conflictos" ? "Resuelve los conflictos en GitHub y vuelve a pasarla a Hecho." : "Míralo o fusiónalo a mano en GitHub.", () => window.open(e.url, "_blank", "noopener"), true) : null,
-      e.reason === "conflictos" ? opt("Que el PC resuelva los conflictos", "Vuelve a la cola con esa petición, en la misma rama.", () => { closeTask(); doQueue(repo, id, { request: "El pull request tiene conflictos con la rama base: actualiza la rama con la base, resuelve los conflictos y comprueba que todo sigue funcionando." }); }) : null,
-      opt("Pasar a Hecho sin fusionar", "Mueve la tarjeta y deja el pull request como está.", () => { closeTask(); doMove(repo, id, "hecho", { skipMerge: true }); }),
+      e.url ? opt("Abrir el pull request", "Míralo en GitHub.", () => window.open(e.url, "_blank", "noopener"), true) : null,
+      e.reason === "cerrado" ? opt("Reabrirlo y fusionarlo", "La tarea pasa a Hecho con su cambio dentro.", () => { closeTask(); reopenAndMerge(repo, id, e.url); }) : null,
+      e.reason === "cerrado" ? opt("Descartar el cambio y cerrar la tarea", "Pasa a Hecho sin ese cambio.", () => { closeTask(); doMove(repo, id, "hecho", { discard: true }); }) : null,
+      e.reason === "permiso" || e.reason === "otro" ? opt("Que lo fusione el PC", "Enciende el mini PC, la fusiona y la pasa a Hecho.", () => { closeTask(); doQueue(repo, id, { merge: true, to: "en_curso" }); }) : null,
       opt("Dejarla como está", "No cambia nada.", closeTask)))));
   const dlg = $("task-dlg");
   if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
@@ -995,14 +1028,14 @@ function mergeOptions(repo, id, e) {
 /* Manda la tarea al PC: en «pendiente» prepara el plan; en «en curso» la hace. Sigue la conversación que tenga, con lo
    que se le conteste (`request`); con `fresh` empieza otra. `to` cambia de estado (si no, pendiente sigue en pendiente
    y el resto pasa a en curso). */
-async function queueTask(repo, id, { request, prepared, fresh, to } = {}) {
+async function queueTask(repo, id, { request, prepared, fresh, to, merge } = {}) {
   let uploaded = null;
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
     const doc = jsyaml.load(text);
     const t = (doc.tasks || []).find((x) => x && String(x.id) === id);
     if (!t) throw new Error(`La tarea ${id} ya no está en ${repo}.`);
-    const changes = { status: to || (normStatus(t.status) === "pendiente" ? "pendiente" : "en_curso"), agent: "cola", agent_stop: null, updated: todayISO() };
+    const changes = { status: to || (normStatus(t.status) === "pendiente" ? "pendiente" : "en_curso"), agent: "cola", agent_stop: null, agent_merge: merge ? true : null, updated: todayISO() };
     if (fresh) Object.assign(changes, { agent_session: null, agent_branch: null, agent_request: null });
     if (request) changes.agent_request = request;
     if (prepared && prepared.length) {
@@ -1025,7 +1058,7 @@ async function doQueue(repo, id, opts) {
     const i = state.projects.findIndex((p) => p.repo === repo);
     if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
     renderAll();
-    toast(`${id} en cola: el PC la recogerá en un minuto o dos.`);
+    toast(opts && opts.merge ? `${id}: el PC la fusionará y la pasará a Hecho solo.` : `${id} en cola: el PC la recogerá en un minuto o dos.`);
   } catch (e) { toast(e.message); }
 }
 
@@ -1176,6 +1209,7 @@ function parseBoard(text, repo) {
       agentBranch: t.agent_branch != null ? String(t.agent_branch) : "",
       agentRequest: t.agent_request != null ? String(t.agent_request) : "",
       agentStop: t.agent_stop === true || ["true", "yes", "si", "sí"].includes(fold(t.agent_stop)),
+      agentMerge: t.agent_merge === true || fold(t.agent_merge) === "true",
       agentCost: costOf(t),
       agentTokens: Number(t.agent_tokens) || 0,
       attachments: parseAttachments(t.attachments),
@@ -1184,6 +1218,7 @@ function parseBoard(text, repo) {
   const latest = tasks.reduce((m, t) => (t.updated && (!m || t.updated > m) ? t.updated : m), null);
   return {
     repo, tasks, unknown,
+    harnessSkip: doc.harness_descartada != null ? String(doc.harness_descartada) : "",
     name: doc.project != null ? String(doc.project) : repo.split("/")[1],
     description: doc.description != null ? String(doc.description) : "",
     updated: toDate(doc.updated) || latest,
@@ -1250,6 +1285,7 @@ async function refresh() {
   state.loading = false; state.loadedAt = new Date();
   renderAll();
   openFromHash();
+  loadHarness().then(renderBanner).catch((e) => console.warn("harness", e));
 }
 
 /* ---------- pintado ---------- */
@@ -1344,9 +1380,81 @@ function renderTop() {
   const when = state.loadedAt ? ` · leído a las ${state.loadedAt.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}` : "";
   $("meta").textContent = `${n} ${n === 1 ? "proyecto" : "proyectos"}${when}`;
 }
+/* ---------- versiones nuevas del harness rsc ---------- */
+/* Cada proyecto fija su versión en .rsc.json y no se actualiza sola. Si hay otra más nueva publicada, se avisa aquí:
+   «Instalar» crea una tarea normal para el PC y «Descartar» apunta esa versión en el tasks.yaml del proyecto. */
+const HARNESS_PKG = "@ericrisco/rsc", HARNESS_REPO = "ericrisco/rsc-harness", SEMVER = /^\d+\.\d+\.\d+$/;
+const cmpVer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
+async function loadHarness() {
+  if (state.harnessAt && Date.now() - state.harnessAt < 1800000) return;
+  state.harnessAt = Date.now();
+  const json = async (url, headers) => { try { const r = await fetch(url, { headers, cache: "no-store" }); return r.ok ? await r.json() : null; } catch (_) { return null; } };
+  const versions = {};
+  await pool(config.repos, 6, async (repo) => {
+    const d = await json(`https://api.github.com/repos/${repo}/contents/.rsc.json`, ghHeaders(config.token, true));
+    if (d && SEMVER.test(String(d.catalogVersion))) versions[repo] = d.catalogVersion;
+  });
+  if (!Object.keys(versions).length) { state.harness = null; return; }
+  const npm = await json(`https://registry.npmjs.org/${HARNESS_PKG.replace("/", "%2f")}/latest`);
+  const latest = npm && SEMVER.test(String(npm.version)) ? npm.version : null;
+  if (!latest) { state.harness = null; return; }
+  const old = Object.values(versions).some((v) => cmpVer(latest, v) > 0);
+  const releases = old ? await json(`https://api.github.com/repos/${HARNESS_REPO}/releases?per_page=30`) : null;
+  state.harness = { latest, versions, releases: Array.isArray(releases) ? releases : [] };
+}
+function renderHarness(box) {
+  const H = state.harness;
+  if (!H) return;
+  for (const p of state.projects) {
+    const now = H.versions[p.repo];
+    if (!now || cmpVer(H.latest, now) <= 0 || (SEMVER.test(p.harnessSkip) && cmpVer(H.latest, p.harnessSkip) <= 0)) continue;
+    const going = p.tasks.find((t) => t.status !== "hecho" && t.title === `Actualizar el harness a ${H.latest}`);
+    const news = H.releases.filter((r) => { const v = String(r.tag_name || "").replace(/^v/, ""); return SEMVER.test(v) && cmpVer(v, now) > 0 && cmpVer(v, H.latest) <= 0; });
+    const notes = (r) => String(r.body || "").split("\n").map((l) => l.replace(/\s+by @\S+ in \S+\s*$/, "")).filter((l) => !/^\s*(\*\*Full Changelog|## What's Changed)/.test(l));
+    box.append(h("div", { class: "banner harness" },
+      h("span", null, h("strong", null, `${p.name}: `), `harness ${now} → ${H.latest}`),
+      going ? h("button", { class: "btn", type: "button", onclick: () => openTask({ ...going, projectName: p.name }) }, `Ver ${going.id}`)
+        : [h("button", { class: "btn primary", type: "button", onclick: () => installHarness(p, now, H.latest) }, "Instalar"),
+           h("button", { class: "btn", type: "button", onclick: () => skipHarness(p, H.latest) }, "Descartar")],
+      h("details", null, h("summary", null, "Qué cambia"),
+        news.length ? news.map((r) => h("div", { class: "md" }, h("strong", null, r.tag_name), mdBlocks(notes(r))))
+          : h("p", null, h("a", { href: `https://github.com/${HARNESS_REPO}/releases`, target: "_blank", rel: "noopener" }, "Ver en GitHub")))));
+  }
+}
+async function installHarness(p, now, to) {
+  toast(`Pidiendo al PC que actualice el harness de ${p.name}…`);
+  try {
+    const { id, text } = await createTask(p.repo, { title: `Actualizar el harness a ${to}`, launch: true,
+      description: `Actualiza el harness de este proyecto de la versión ${now} a la ${to}, como explica 02-DOCS/wiki/harness/actualizar.md. Al acabar, cuenta en castellano sencillo qué cambia.`,
+      why: "Hay una versión nueva y se ha aprobado desde el tablero." }, []);
+    const i = state.projects.findIndex((x) => x.repo === p.repo);
+    if (i >= 0) { try { state.projects[i] = parseBoard(text, p.repo); } catch (_) {} }
+    renderAll();
+    toast(`${id} en cola: cuando acabe, la revisas como cualquier otra.`);
+  } catch (e) { toast(e.message); }
+}
+async function skipHarness(p, version) {
+  try {
+    for (let attempt = 1; ; attempt++) {
+      const { sha, text } = await fetchBoardFile(p.repo, config.token);
+      const eol = text.includes("\r\n") ? "\r\n" : "\n", lines = text.split(/\r?\n/), line = `harness_descartada: "${version}"`;
+      const at = lines.findIndex((l) => /^harness_descartada:/.test(l)), ti = lines.findIndex((l) => /^tasks:/.test(l));
+      if (at >= 0) lines[at] = line; else if (ti >= 0) lines.splice(ti, 0, line); else throw new Error("El tasks.yaml no tiene el formato esperado.");
+      const out = lines.join(eol);
+      const project = parseBoard(out, p.repo);
+      try { await putBoardFile(p.repo, config.token, out, sha, `Tablero: harness ${version} descartado`); }
+      catch (e) { if (!e.conflict || attempt >= 3) throw e; continue; }
+      const i = state.projects.findIndex((x) => x.repo === p.repo);
+      if (i >= 0) state.projects[i] = project;
+      break;
+    }
+    renderAll();
+    toast(`No volveré a avisar de la ${version} en ${p.name}.`);
+  } catch (e) { toast(e.message); }
+}
 function renderBanner() {
   const box = $("banner"); box.replaceChildren();
-  if (!state.demo) return;
+  if (!state.demo) { renderHarness(box); return; }
   box.append(h("div", { class: "banner" },
     h("span", null, h("strong", null, "Datos de ejemplo. "), "Conecta GitHub para ver tus proyectos reales."),
     h("button", { class: "btn", type: "button", onclick: openConfig }, "Conectar GitHub")));
@@ -1402,6 +1510,7 @@ function card(t) {
 const AGENT_LABEL = { cola: ["en cola para el PC", ""], trabajando: ["el PC está trabajando", "run"], plan: ["plan listo", "ask"], error: ["el PC falló", "err"] };
 const PLAN_LABEL = { cola: ["en cola: preparará el plan", ""], trabajando: ["preparando el plan", "run"] };
 function agentPill(t) {
+  if (t.agentMerge && (t.agent === "cola" || t.agent === "trabajando")) return h("span", { class: "pill agent run" }, t.agent === "cola" ? "en cola: se fusionará" : "fusionando");
   const a = (t.status === "pendiente" && PLAN_LABEL[t.agent]) || AGENT_LABEL[t.agent];
   return a ? h("span", { class: `pill agent ${a[1]}` }, a[0]) : null;
 }
@@ -2159,15 +2268,23 @@ let drag = null;
 async function doMove(repo, id, to, opts = {}) {
   const label = STATUSES.find((s) => s.key === to).label;
   let merge = null;
-  const t = (state.projects.find((p) => p.repo === repo) || { tasks: [] }).tasks.find((x) => x.id === id);
-  if (to === "hecho" && !opts.skipMerge && t && t.status !== "hecho" && (t.pr || t.agentBranch || (t.prOthers || []).length)) {
+  let t = (state.projects.find((p) => p.repo === repo) || { tasks: [] }).tasks.find((x) => x.id === id);
+  if (to === "hecho" && !opts.discard) {   // la página puede llevar rato abierta: manda lo que diga GitHub ahora
+    try { t = parseBoard((await fetchBoardFile(repo, config.token)).text, repo).tasks.find((x) => x.id === id && !x.archived); }
+    catch (e) { toast(`No he movido ${id}: ${e.message}`); return; }
+  }
+  if (to === "hecho" && !opts.discard && t && t.status !== "hecho" && (t.pr || t.agentBranch || (t.prOthers || []).length)) {
     if (t.agent === "cola" || t.agent === "trabajando") {
       mergeOptions(repo, id, { message: `El PC ${t.agent === "cola" ? "tiene la tarea en cola" : "está trabajando en ella"}: si fusiono ahora el pull request, se quedaría a medias.`, url: /\/pull\/\d+/.test(t.pr) ? t.pr : "", reason: "ocupado" });
       return;
     }
     toast(`Fusionando el pull request de ${id}…`);
     try { merge = await mergeTaskPR(repo, t); }
-    catch (e) { if (e.reason) { mergeOptions(repo, id, e); return; } toast(e.message); return; }
+    catch (e) {
+      if (e.reason === "conflictos" || e.reason === "borrador") { doQueue(repo, id, { merge: true, to: "en_curso" }); return; }
+      if (e.reason) { mergeOptions(repo, id, e); return; }
+      toast(`No he movido ${id}: ${e.message}`); return;
+    }
   }
   if (to === "en_curso" && t && needsRequest(t)) {
     const p = state.projects.find((x) => x.repo === repo);
