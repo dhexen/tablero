@@ -238,6 +238,9 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
 .nt input,.nt textarea,.nt select{font-family:var(--font);font-size:15px}
 .nt textarea{min-height:64px}
 .nt .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.nt label.check{display:block}
+.nt label.check input{width:auto;margin:0 6px 0 0}
+.nt label.check small{display:block;font-weight:400;color:var(--muted);font-size:12.5px;margin-top:3px}
 .nt .req{color:var(--err-ink)}
 /* En el móvil: campos a 16px para que iOS no haga zoom al escribir, y la ficha a pantalla casi completa. */
 @media (max-width:560px){
@@ -313,17 +316,6 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
 .pill.agent{border-color:var(--s-en_curso);color:var(--s-en_curso);font-weight:500}
 .pill.agent.err{border-color:var(--err-ink);color:var(--err-ink)}
 .pill.agent.ask{background:var(--warn-bg);border-color:transparent;color:var(--warn-ink)}
-.answers{display:flex;flex-direction:column;gap:12px}
-.answers .intro{margin:0;color:var(--muted);font-size:13.5px}
-.answers fieldset{border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;margin:0;display:flex;flex-direction:column;gap:4px}
-.answers legend{font-weight:600;padding:0 4px;overflow-wrap:anywhere}
-.answers .why{margin:0 0 4px;color:var(--muted);font-size:13px;white-space:pre-wrap}
-.answers label{display:flex;gap:9px;align-items:flex-start;padding:5px 2px;font-size:14.5px;cursor:pointer;overflow-wrap:anywhere}
-.answers input[type=radio]{margin-top:4px;flex:none;width:17px;height:17px;accent-color:var(--accent)}
-.answers input[type=text]{border:1px solid var(--line);border-radius:7px;padding:7px 10px;background:var(--bg);width:100%;font-size:15px}
-@media (max-width:560px){.answers input[type=text]{font-size:16px}}
-.answers .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.answers .err{color:var(--err-ink);font-size:13px}
 .subs li small.answer{color:var(--s-hecho);font-weight:500}
 .fail{display:flex;flex-direction:column;gap:10px}
 .fail .opt{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -451,11 +443,14 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <label for="new-model">Modelo para el PC
       <select id="new-model"></select>
     </label>
+    <label class="check" for="new-plan"><input id="new-plan" type="checkbox" checked> Preparar el plan ahora
+      <small>Enciende el mini PC y Claude la analiza sin cambiar nada. Desmárcalo si solo quieres apuntarla.</small>
+    </label>
     <span class="status" id="new-status" role="status"></span>
     <div class="row">
       <span class="spacer"></span>
       <button class="btn" type="button" id="new-cancel">Cancelar</button>
-      <button class="btn primary" type="submit" id="new-save">Crear en pendiente</button>
+      <button class="btn primary" type="submit" id="new-save">Crear tarea</button>
     </div>
   </form>
 </dialog>
@@ -766,6 +761,7 @@ function appendTask(text, fields, archived = []) {
   if (fields.description) block.push(`${f}description: ${q(fields.description)}`);
   if (fields.why) block.push(`${f}why: ${q(fields.why)}`);
   block.push(`${f}status: pendiente`);
+  if (fields.plan) block.push(`${f}agent: cola`);   // el PC prepara el plan
   if (fields.priority) block.push(`${f}priority: ${fields.priority}`);
   if (fields.area) block.push(`${f}area: ${q(fields.area)}`);
   if (fields.model) block.push(`${f}model: ${fields.model}`);
@@ -890,9 +886,11 @@ async function moveTask(repo, id, to, merged) {
     const changes = { status: to, updated: todayISO() };
     let queued = false;
     // Pasarla a «en curso» desde el tablero = encargársela al PC.
-    const forget = { agent_session: null, agent_branch: null, agent_request: null, agent_stop: null };
-    if (to === "en_curso" && from !== "en_curso") { Object.assign(changes, { agent: "cola" }, forget); queued = true; }
-    else if (to !== "en_curso" && (agent === "cola" || agent === "esperando")) Object.assign(changes, { agent: null }, forget);   // sacarla de la cola
+    // Desde «pendiente» sigue la conversación en la que se preparó el plan; desde «hecho» empieza otra.
+    if (to === "en_curso" && from !== "en_curso") {
+      Object.assign(changes, { agent: "cola", agent_stop: null }, from === "hecho" ? { agent_session: null, agent_branch: null, agent_request: null } : {});
+      queued = true;
+    } else if (to !== "en_curso" && agent === "cola") Object.assign(changes, { agent: null, agent_request: null, agent_stop: null });   // sacarla de la cola
     if (merged) Object.assign(changes, { agent_session: null, agent_branch: null });
     if (from === to && !queued) return { text, queued, unchanged: true };
     let out = setTaskFields(text, id, changes);
@@ -985,96 +983,80 @@ function mergeOptions(repo, id, e) {
     h("p", null, e.message),
     section("¿Qué hago?", h("div", { class: "fail" },
       e.url ? opt("Abrir el pull request", e.reason === "conflictos" ? "Resuelve los conflictos en GitHub y vuelve a pasarla a Hecho." : "Míralo o fusiónalo a mano en GitHub.", () => window.open(e.url, "_blank", "noopener"), true) : null,
-      e.reason === "conflictos" ? opt("Que el PC resuelva los conflictos", "Vuelve a la cola con esa petición, en la misma rama.", () => { closeTask(); doRequestChanges(repo, id, "El pull request tiene conflictos con la rama base: actualiza la rama con la base, resuelve los conflictos y comprueba que todo sigue funcionando."); }) : null,
+      e.reason === "conflictos" ? opt("Que el PC resuelva los conflictos", "Vuelve a la cola con esa petición, en la misma rama.", () => { closeTask(); doQueue(repo, id, { request: "El pull request tiene conflictos con la rama base: actualiza la rama con la base, resuelve los conflictos y comprueba que todo sigue funcionando." }); }) : null,
       opt("Pasar a Hecho sin fusionar", "Mueve la tarjeta y deja el pull request como está.", () => { closeTask(); doMove(repo, id, "hecho", { skipMerge: true }); }),
       opt("Dejarla como está", "No cambia nada.", closeTask)))));
   const dlg = $("task-dlg");
   if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
 }
 
-/* Reintentar una tarea que falló: vuelve a la cola conservando la sesión y la
-   rama del agente, para que Claude continúe donde lo dejó en vez de empezar de cero. */
-async function retryTask(repo, id, hint) {
-  for (let attempt = 1; ; attempt++) {
-    const { sha, text } = await fetchBoardFile(repo, config.token);
-    const doc = jsyaml.load(text);
-    const t = (doc.tasks || []).find((x) => x && String(x.id) === id);
-    if (!t) throw new Error(`La tarea ${id} ya no está en ${repo}.`);
-    const changes = { status: "en_curso", agent: "cola", updated: todayISO() };
-    if (hint) {
-      const now = new Date();
-      const stamp = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-      const subs = (Array.isArray(t.subtasks) ? t.subtasks : []).filter((x) => x != null).map((x) => (typeof x === "object" ? { ...x } : { title: String(x) }));
-      subs.push({ title: `Decidir: cómo seguir tras el fallo (${stamp})`, status: "hecho", answer: hint });
-      changes.subtasks = subs;
-    }
-    const out = setTaskFields(text, id, changes);
-    try {
-      await putBoardFile(repo, config.token, out, sha, `Tablero: ${id} reintentar donde se quedó (en cola para el PC)`);
-      return { text: out };
-    } catch (e) {
-      if (!e.conflict || attempt >= 3) throw e;
-    }
-  }
-}
-async function doRetry(repo, id, hint) {
-  toast(`Poniendo ${id} otra vez en cola…`);
-  try {
-    const r = await retryTask(repo, id, hint);
-    const i = state.projects.findIndex((p) => p.repo === repo);
-    if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
-    renderAll();
-    toast(`${id} en cola: el PC seguirá donde lo dejó en un minuto o dos.`);
-  } catch (e) { toast(e.message); }
-}
-
-/* Pedir cambios al PC sobre una tarea en revisión: misma rama, mismo pull request y, si
-   está guardada, la misma conversación de Claude. */
-async function requestChanges(repo, id, request, prepared) {
+/* Manda la tarea al PC: en «pendiente» prepara el plan; en «en curso» la hace. Sigue la conversación que tenga, con lo
+   que se le conteste (`request`); con `fresh` empieza otra. `to` cambia de estado (si no, pendiente sigue en pendiente
+   y el resto pasa a en curso). */
+async function queueTask(repo, id, { request, prepared, fresh, to } = {}) {
   let uploaded = null;
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
     const doc = jsyaml.load(text);
     const t = (doc.tasks || []).find((x) => x && String(x.id) === id);
     if (!t) throw new Error(`La tarea ${id} ya no está en ${repo}.`);
-    const changes = { status: "en_curso", agent: "cola", agent_request: request, updated: todayISO() };
+    const changes = { status: to || (normStatus(t.status) === "pendiente" ? "pendiente" : "en_curso"), agent: "cola", agent_stop: null, updated: todayISO() };
+    if (fresh) Object.assign(changes, { agent_session: null, agent_branch: null, agent_request: null });
+    if (request) changes.agent_request = request;
     if (prepared && prepared.length) {
       if (!uploaded) uploaded = await uploadAttachments(repo, id, prepared, "respuesta");
       changes.attachments = [...parseAttachments(t.attachments), ...uploaded].map((a) => ({ name: a.name, path: a.path, from: a.from }));
     }
     const out = setTaskFields(text, id, changes);
     try {
-      await putBoardFile(repo, config.token, out, sha, `Tablero: cambios pedidos en ${id} (en cola para el PC)`);
+      await putBoardFile(repo, config.token, out, sha, `Tablero: ${id} en cola para el PC`);
       return { text: out };
     } catch (e) {
       if (!e.conflict || attempt >= 3) throw e;
     }
   }
 }
-async function doRequestChanges(repo, id, request, prepared) {
-  toast(`Enviando los cambios para ${id}…`);
+async function doQueue(repo, id, opts) {
+  toast(`Enviando ${id} al PC…`);
   try {
-    const r = await requestChanges(repo, id, request, prepared);
+    const r = await queueTask(repo, id, opts);
     const i = state.projects.findIndex((p) => p.repo === repo);
     if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
     renderAll();
-    toast(`${id} en cola: el PC aplicará tus cambios en el mismo pull request en un minuto o dos.`);
+    toast(`${id} en cola: el PC la recogerá en un minuto o dos.`);
   } catch (e) { toast(e.message); }
 }
-function changesForm(t) {
-  const box = h("textarea", { rows: "3", placeholder: "Qué quieres que cambie. Ej.: «Ahora tienes ../rpg-books: comprueba la lista contra los libros»" });
+
+/* Contestar a Claude: en «pendiente», sobre el plan; en «revisión», sobre lo que ha hecho. */
+function replyForm(t) {
+  const planning = t.status === "pendiente";
+  const box = h("textarea", { id: "reply", rows: "3", placeholder: planning ? "Contesta a sus preguntas o di qué cambiarías del plan" : "Contesta a Claude o pídele cambios" });
   const err = h("span", { class: "err", role: "alert" });
   const files = h("input", { type: "file", multiple: "" });
-  return h("section", null, h("h3", null, "Pedir cambios al PC"),
+  box.addEventListener("paste", (e) => {   // pegar una captura con Ctrl+V
+    const imgs = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => f.type.startsWith("image/"));
+    if (!imgs.length) return;
+    const dt = new DataTransfer(); for (const f of files.files) dt.items.add(f);
+    imgs.forEach((f, n) => dt.items.add(new File([f], `captura-${Date.now().toString(36)}${n}.${(f.type.split("/")[1] || "png").replace("jpeg", "jpg")}`, { type: f.type })));
+    files.files = dt.files; e.preventDefault();
+  });
+  const send = async (opts, optional) => {
+    const request = box.value.trim();
+    if (!request && !optional) { err.textContent = "Escribe algo primero."; box.focus(); return; }
+    let prepared; try { prepared = await prepareFiles(files.files); } catch (e) { err.textContent = e.message; return; }
+    closeTask(); doQueue(t.repo, t.id, { ...opts, request, prepared });
+  };
+  return h("section", null, h("h3", null, planning ? "¿Qué te parece el plan?" : "Contestar o pedir cambios"),
     h("div", { class: "fail" },
       h("div", { class: "opt col" },
-        h("label", null, t.agentSession ? "Sigue la misma conversación, en la misma rama; el pull request se actualiza solo." : "Trabaja sobre la misma rama; el pull request se actualiza solo.", box),
-        h("label", { class: "filepick" }, "Archivos de respuesta (opcional, máx. 5 MB cada uno)", files),
+        h("label", null, planning ? "La tarea sigue en pendiente hasta que digas que adelante." : "Sigue la misma conversación y la misma rama. La tarea vuelve a «En curso».", box),
+        h("label", { class: "filepick" }, "Archivos (opcional, máx. 5 MB cada uno; también puedes pegar una captura)", files),
         h("div", { class: "opt" },
-          h("button", { class: "btn primary", type: "button", onclick: async () => {
-            const v = box.value.trim(); if (!v) { err.textContent = "Escribe qué quieres que cambie."; box.focus(); return; }
-            let prepared; try { prepared = await prepareFiles(files.files); } catch (e) { err.textContent = e.message; return; }
-            closeTask(); doRequestChanges(t.repo, t.id, v, prepared); } }, "Pedir cambios"),
+          planning ? h("button", { class: "btn primary", type: "button", onclick: () => send({ to: "en_curso" }, true) }, "Adelante, hazlo") : null,
+          h("button", { class: `btn${planning ? "" : " primary"}`, type: "button", onclick: () => send({}) }, planning ? "Contestar y rehacer el plan" : "Enviar"),
+          planning ? null : h("button", { class: "btn", type: "button", onclick: () => {
+            if (box.value.trim() && !confirm("Tienes texto sin enviar. ¿Dar el visto bueno de todas formas?")) return;
+            closeTask(); doMove(t.repo, t.id, "hecho"); } }, "Visto bueno"),
           err))));
 }
 
@@ -1083,45 +1065,15 @@ async function dismissError(repo, id) {
   try {
     for (let attempt = 1; ; attempt++) {
       const { sha, text } = await fetchBoardFile(repo, config.token);
-      const out = setTaskFields(text, id, { status: "revision", agent: null, agent_session: null, agent_branch: null, updated: todayISO() });
-      try { await putBoardFile(repo, config.token, out, sha, `Tablero: ${id} en revisión (lo reviso yo)`); var done = out; break; }
+      const out = setTaskFields(text, id, { agent: null, updated: todayISO() });
+      try { await putBoardFile(repo, config.token, out, sha, `Tablero: ${id} sin aviso de error`); var done = out; break; }
       catch (e) { if (!e.conflict || attempt >= 3) throw e; }
     }
     const i = state.projects.findIndex((p) => p.repo === repo);
     if (i >= 0) { try { state.projects[i] = parseBoard(done, repo); } catch (_) {} }
     renderAll();
-    toast(`${id} queda en revisión, sin aviso de error.`);
+    toast(`${id} queda sin aviso de error.`);
   } catch (e) { toast(e.message); }
-}
-
-/* Respuestas a las preguntas del agente: cada subtarea «Decidir» respondida pasa a
-   hecha con su `answer`, y la tarea vuelve a la cola para que el PC la retome. */
-async function answerTask(repo, id, answers, prepared) {
-  let uploaded = null;
-  for (let attempt = 1; ; attempt++) {
-    const { sha, text } = await fetchBoardFile(repo, config.token);
-    const doc = jsyaml.load(text);
-    const t = (doc.tasks || []).find((x) => x && String(x.id) === id);
-    if (!t) throw new Error(`La tarea ${id} ya no está en ${repo}.`);
-    if (fold(t.agent) !== "esperando") throw new Error(`${id} ya no está esperando respuesta; puede que ya la hayas respondido.`);
-    const subs = (Array.isArray(t.subtasks) ? t.subtasks : []).filter((x) => x != null).map((x) => {
-      const o = typeof x === "object" ? { ...x } : { title: String(x) };
-      if (answers[o.title] != null) { o.status = "hecho"; delete o.done; o.answer = answers[o.title]; }
-      return o;
-    });
-    const changes = { subtasks: subs, agent: "cola", updated: todayISO() };
-    if (prepared && prepared.length) {
-      if (!uploaded) uploaded = await uploadAttachments(repo, id, prepared, "respuesta");
-      changes.attachments = [...parseAttachments(t.attachments), ...uploaded].map((a) => ({ name: a.name, path: a.path, from: a.from }));
-    }
-    const out = setTaskFields(text, id, changes);
-    try {
-      await putBoardFile(repo, config.token, out, sha, `Tablero: respuestas a las preguntas de ${id}`);
-      return { text: out };
-    } catch (e) {
-      if (!e.conflict || attempt >= 3) throw e;
-    }
-  }
 }
 
 /* Fija a mano el modelo con el que trabajará el PC (campo `model`; vacío = lo elige el PC). */
@@ -1445,9 +1397,10 @@ function card(t) {
     subtaskBlock(t),
     t.notes && h("details", null, h("summary", null, "Notas"), h("p", null, t.notes)));
 }
-const AGENT_LABEL = { cola: ["en cola para el PC", ""], trabajando: ["el PC está trabajando", "run"], esperando: ["espera tu respuesta", "ask"], error: ["el PC falló", "err"] };
+const AGENT_LABEL = { cola: ["en cola para el PC", ""], trabajando: ["el PC está trabajando", "run"], plan: ["plan listo", "ask"], error: ["el PC falló", "err"] };
+const PLAN_LABEL = { cola: ["en cola: preparará el plan", ""], trabajando: ["preparando el plan", "run"] };
 function agentPill(t) {
-  const a = AGENT_LABEL[t.agent];
+  const a = (t.status === "pendiente" && PLAN_LABEL[t.agent]) || AGENT_LABEL[t.agent];
   return a ? h("span", { class: `pill agent ${a[1]}` }, a[0]) : null;
 }
 /* Modelo de Claude con el que trabaja (o trabajará) el PC. «Automático» = el del proyecto (.claude/settings.json). */
@@ -1455,7 +1408,7 @@ const MODELS = [
   { key: "haiku", label: "Haiku", hint: "barato: cambios pequeños y mecánicos" },
   { key: "sonnet", label: "Sonnet", hint: "la mayoría de tareas" },
   { key: "opus", label: "Opus", hint: "caro: diseño, bugs difíciles, refactors grandes" },
-  { key: "opusplan", label: "Opus + Sonnet", hint: "Opus planifica y Sonnet ejecuta" },
+  { key: "opusplan", label: "Opus + Sonnet", hint: "Opus prepara el plan y Sonnet lo hace" },
 ];
 const modelLabel = (k) => (MODELS.find((m) => m.key === k) || { label: k }).label;
 /* ---------- Markdown del informe: tablas, código, listas, enlaces y gráficos ---------- */
@@ -1727,6 +1680,9 @@ function subtaskList(subs) {
 }
 
 /* ---------- Ficha de la tarea ---------- */
+const canReply = (t) => (t.status === "revision" && !!(t.pr || t.agentBranch || t.agentSession)) || (t.status === "pendiente" && !!t.agentSession);
+/* Devolver a «en curso» algo ya hecho necesita decir qué falta. */
+const needsRequest = (t) => t.status === "revision" && t.agent !== "error" && canReply(t);
 function openTask(t) {
   const st = STATUSES.find((s) => s.key === t.status);
   const subs = t.subtasks || [];
@@ -1753,14 +1709,15 @@ function openTask(t) {
       t.updated && h("span", null, `actualizada ${ago(t.updated)} (${t.updated.toLocaleDateString("es-ES")})`)),
     h("div", { class: "task-cols" },
     h("div", { class: "task-main" },
-    t.agent === "esperando" && !state.demo && !t.archived ? answerForm(t) : null,
     t.agent === "trabajando" ? liveBlock(t) : null,
-    t.agentNotes || t.pr || (t.prOthers || []).length ? section("Charla con el PC", [t.agentNotes ? chatThread(t.agentNotes) : null,
+    t.agentNotes || t.pr || (t.prOthers || []).length ? section("Conversación", [t.agentNotes ? chatThread(t.agentNotes) : null,
       t.pr ? h("p", null, h("a", { href: t.pr, target: "_blank", rel: "noopener" }, "Ver el pull request")) : null,
       ...(t.prOthers || []).map((u) => h("p", null, h("a", { href: u, target: "_blank", rel: "noopener" },
         `Ver el pull request en ${u.split("/")[4]} (se fusiona también al pasarla a Hecho)`)))]) : null,
     !state.demo && t.id && !t.archived && t.agent === "error" ? errorOptions(t) : null,
-    !state.demo && t.id && !t.archived && t.status === "revision" && t.agent !== "error" && (t.pr || t.agentBranch) ? changesForm(t) : null),
+    !state.demo && t.id && !t.archived && !["error", "cola", "trabajando"].includes(t.agent) && canReply(t) ? replyForm(t) : null,
+    !state.demo && t.id && !t.archived && t.status === "pendiente" && !t.agentSession && !["error", "cola", "trabajando"].includes(t.agent)
+      ? section("Plan de trabajo", h("div", { class: "move" }, h("button", { class: "btn primary", type: "button", onclick: () => { closeTask(); doQueue(t.repo, t.id); } }, "Preparar el plan"))) : null),
     h("aside", { class: "task-side" },
     section("Qué se pidió", t.description ? h("p", null, t.description) : missing("Sin descripción. Añade «description» a la tarea en .board/tasks.yaml.")),
     section("Por qué", t.why ? h("p", null, t.why) : missing("No consta el motivo.")),
@@ -1768,12 +1725,12 @@ function openTask(t) {
     t.archived ? section("Archivada", h("p", null, "Hecha hace días y guardada en .board/hecho.yaml. Para retomarla, crea una tarea nueva.")) : null,
     t.notes ? section("Notas", h("p", null, t.notes)) : null,
     t.attachments && t.attachments.length ? section("Adjuntos", h("div", { class: "files" }, t.attachments.map((a) => attachmentView(t.repo, a)))) : null,
-    t.agentRequest ? section("Cambios que has pedido", h("p", null, t.agentRequest)) : null,
+    t.agentRequest ? section("Lo que le has dicho", h("p", null, t.agentRequest)) : null,
     !state.demo && t.id && !t.archived ? section("Modelo para el PC", h("select", { class: "model", "aria-label": "Modelo para el PC",
       onchange: (e) => doSetModel(t.repo, t.id, e.target.value) }, modelOptions().map((o) => { if (o.value === t.model) o.selected = true; return o; }))) : null,
     !state.demo && t.id && !t.archived ? section("Mover a", h("div", { class: "move" }, STATUSES.filter((s) => s.key !== t.status).map((s) =>
-      h("button", { class: "btn go", type: "button", style: `--sc:var(--s-${s.key})`, onclick: () => { closeTask(); doMove(t.repo, t.id, s.key); } },
-        s.key === "en_curso" ? (t.agent === "error" ? "En curso · empezar de cero" : "En curso · lanzar en el PC") : s.label)))) : null))));
+      h("button", { class: "btn go", type: "button", style: `--sc:var(--s-${s.key})`, onclick: () => { if (s.key === "en_curso" && needsRequest(t)) { const box = $("reply"); if (box) { box.focus(); return; } }
+          closeTask(); doMove(t.repo, t.id, s.key); } }, s.key === "en_curso" ? "En curso · lanzar en el PC" : s.label)))) : null))));
   const dlg = $("task-dlg");
   dlg.classList.remove("expandido");
   if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
@@ -1785,62 +1742,16 @@ function errorOptions(t) {
   const branchUrl = t.agentBranch ? `https://github.com/${t.repo}/tree/${t.agentBranch}` : "";
   const opt = (label, help, onclick, primary) => h("div", { class: "opt" },
     h("button", { class: `btn${primary ? " primary" : ""}`, type: "button", onclick }, label), h("small", null, help));
-  return h("section", null, h("h3", null, "El PC no pudo terminar: ¿cómo seguimos?"),
+  return h("section", null, h("h3", null, t.status === "pendiente" ? "El PC no pudo preparar el plan: ¿cómo seguimos?" : "El PC no pudo terminar: ¿cómo seguimos?"),
     h("div", { class: "fail" },
-      t.agentSession ? opt("Reintentar donde se quedó", "Misma conversación de Claude y lo que ya llevaba hecho.", () => { closeTask(); doRetry(t.repo, t.id); }, true) : null,
+      t.agentSession ? opt("Reintentar donde se quedó", "Misma conversación de Claude y lo que ya llevaba hecho.", () => { closeTask(); doQueue(t.repo, t.id); }, true) : null,
       h("div", { class: "opt col" },
         h("label", null, "Reintentar con indicaciones", hint),
-        h("button", { class: "btn", type: "button", onclick: () => { const v = hint.value.trim(); if (!v) { hint.focus(); return; } closeTask(); doRetry(t.repo, t.id, v); } },
+        h("button", { class: "btn", type: "button", onclick: () => { const v = hint.value.trim(); if (!v) { hint.focus(); return; } closeTask(); doQueue(t.repo, t.id, { request: v }); } },
           t.agentSession ? "Seguir con estas indicaciones" : "Empezar con estas indicaciones")),
-      opt("Empezar de cero", "Nueva conversación y nueva rama; lo anterior se queda donde está.", () => { closeTask(); doMove(t.repo, t.id, "en_curso"); }),
+      opt("Empezar de cero", "Nueva conversación; lo anterior se queda donde está.", () => { closeTask(); doQueue(t.repo, t.id, { fresh: true }); }),
       t.pr || branchUrl ? opt("Ver lo que llegó a hacer", t.pr ? "Abre el pull request." : "Abre su rama en GitHub.", () => window.open(t.pr || branchUrl, "_blank", "noopener")) : null,
-      opt("Lo reviso yo", "Quita el aviso de error y la deja en revisión.", () => { closeTask(); dismissError(t.repo, t.id); })));
-}
-function answerForm(t) {
-  const open = (t.subtasks || []).filter((s) => s.decision && s.status !== "hecho");
-  if (!open.length) return h("section", null, h("h3", null, "El PC espera tu respuesta"), h("p", null, "No encuentro preguntas abiertas en la tarea. Vuelve a pasarla a «En curso» para que el PC siga."));
-  const err = h("span", { class: "err", role: "alert" });
-  const sets = open.map((s, i) => {
-    const name = `q${i}`;
-    const other = h("input", { type: "text", "aria-label": "Otra respuesta", placeholder: "Otra respuesta…", oninput: (e) => { e.target.closest("fieldset").querySelector("input[value='__otra']").checked = true; } });
-    const files = h("input", { type: "file", multiple: "", accept: "image/*,.pdf,.txt,.log" });
-    return h("fieldset", { "data-title": s.title, onpaste: (e) => {   // pegar una captura con Ctrl+V
-        const imgs = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => f.type.startsWith("image/"));
-        if (!imgs.length) return;
-        const dt = new DataTransfer(); for (const f of files.files) dt.items.add(f);
-        imgs.forEach((f, n) => dt.items.add(new File([f], `captura-${Date.now().toString(36)}${n}.${(f.type.split("/")[1] || "png").replace("jpeg", "jpg")}`, { type: f.type })));
-        files.files = dt.files; e.preventDefault(); } },
-      h("legend", null, s.title.replace(/^decidir:\s*/i, "")),
-      s.notes ? h("p", { class: "why" }, s.notes) : null,
-      s.options.map((o) => h("label", null, h("input", { type: "radio", name, value: o }), h("span", null, o))),
-      h("label", null, h("input", { type: "radio", name, value: "__otra" }), h("span", { style: "flex:1" }, s.options.length ? "Otra:" : "Tu respuesta:", other)),
-      h("label", { class: "filepick" }, "Capturas o archivos (opcional, máx. 5 MB; también puedes pegar una imagen)", files));
-  });
-  const submit = async (e) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const answers = {};
-    const prepared = [];
-    for (const fs of e.currentTarget.querySelectorAll("fieldset")) {
-      const pick = fs.querySelector("input[type=radio]:checked");
-      const val = !pick ? "" : pick.value === "__otra" ? fs.querySelector("input[type=text]").value.trim() : pick.value;
-      if (!val) { err.textContent = `Falta responder: «${fs.querySelector("legend").textContent}».`; return; }
-      answers[fs.dataset.title] = val;
-    }
-    let n = 0;
-    try {
-      for (const fs of form.querySelectorAll("fieldset")) {
-        n++;
-        for (const p of await prepareFiles(fs.querySelector("input[type=file]").files)) prepared.push({ ...p, name: `Pregunta ${n} · ${p.name}`, stored: `p${n}-${p.stored}` });
-      }
-    } catch (x) { err.textContent = x.message; return; }
-    closeTask(); doAnswer(t.repo, t.id, answers, prepared);
-  };
-  return h("section", null, h("h3", null, "El PC necesita que decidas"),
-    h("form", { class: "answers", onsubmit: submit },
-      h("p", { class: "intro" }, open.length === 1 ? "Responde y el PC seguirá con la tarea." : `Responde a las ${open.length} preguntas y el PC seguirá con la tarea.`),
-      sets,
-      h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Responder y continuar"), err)));
+      opt("Lo reviso yo", "Quita el aviso de error y la deja donde está.", () => { closeTask(); dismissError(t.repo, t.id); })));
 }
 function toggleExpand(e) {
   const on = $("task-dlg").classList.toggle("expandido"), b = e.currentTarget;
@@ -2196,18 +2107,6 @@ $("proj-form").addEventListener("submit", async (e) => {
   ok.disabled = false;
 });
 
-/* ---------- responder al agente ---------- */
-async function doAnswer(repo, id, answers, prepared) {
-  toast(`Enviando tus respuestas a ${id}…`);
-  try {
-    const r = await answerTask(repo, id, answers, prepared);
-    const i = state.projects.findIndex((p) => p.repo === repo);
-    if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
-    renderAll();
-    toast(`Respuestas guardadas: el PC seguirá con ${id} en un minuto o dos.`);
-  } catch (e) { toast(e.message); }
-}
-
 async function doSetModel(repo, id, model) {
   toast(`Guardando el modelo de ${id}…`);
   try {
@@ -2246,6 +2145,13 @@ async function doMove(repo, id, to, opts = {}) {
     toast(`Fusionando el pull request de ${id}…`);
     try { merge = await mergeTaskPR(repo, t); }
     catch (e) { if (e.reason) { mergeOptions(repo, id, e); return; } toast(e.message); return; }
+  }
+  if (to === "en_curso" && t && needsRequest(t)) {
+    const p = state.projects.find((x) => x.repo === repo);
+    openTask({ ...t, projectName: p.name });
+    const box = $("reply"); if (box) box.focus();
+    toast("Escribe qué quieres que cambie y pulsa «Enviar».");
+    return;
   }
   toast(`Moviendo ${id} a ${label}…`);
   try {
@@ -2295,6 +2201,7 @@ function openNewTask() {
   sel.value = pick;
   for (const id of ["new-title", "new-desc", "new-why", "new-area"]) $(id).value = "";
   $("new-prio").value = "";
+  $("new-plan").checked = true;
   $("new-files").value = "";
   $("new-model").replaceChildren(...modelOptions());
   setNewStatus("");
@@ -2317,6 +2224,7 @@ $("new-form").addEventListener("submit", async (e) => {
     priority: $("new-prio").value,
     area: one($("new-area").value),
     model: $("new-model").value,
+    plan: $("new-plan").checked,
   };
   if (!repo) { setNewStatus("Elige el proyecto.", true); $("new-repo").focus(); return; }
   if (!fields.title) { setNewStatus("Falta el título.", true); $("new-title").focus(); return; }
@@ -2330,7 +2238,7 @@ $("new-form").addEventListener("submit", async (e) => {
     if (i >= 0) { try { state.projects[i] = parseBoard(text, repo); } catch (_) {} }
     renderAll();
     closeNewTask();
-    toast(`${id} creada en ${state.projects[i] ? state.projects[i].name : repo}.`);
+    toast(`${id} creada en ${state.projects[i] ? state.projects[i].name : repo}${fields.plan ? ": el PC preparará el plan" : ""}.`);
   } catch (err) {
     setNewStatus(err.message, true);
     btn.disabled = false;

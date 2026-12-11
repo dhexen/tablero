@@ -1,0 +1,7 @@
+{
+  "name": "tablero-tests",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test --test-concurrency=1 *.test.mjs" },
+  "devDependencies": { "js-yaml": "4.1.0", "puppeteer-core": "^24.0.0" }
+}

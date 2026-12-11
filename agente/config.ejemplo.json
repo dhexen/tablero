@@ -19,8 +19,6 @@
   "claude_args": ["--dangerously-skip-permissions"],
   "code": "code",
   "ntfy_topic": "",
-  "recordatorio_minutos": 60,
-  "models": {"default": "opusplan", "allowed": ["haiku", "sonnet", "opus", "opusplan"], "review": "opus"},
-  "model_guide": true,
+  "models": {"default": "opusplan", "allowed": ["haiku", "sonnet", "opus", "opusplan"]},
   "self_update": true
 }
