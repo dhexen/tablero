@@ -145,6 +145,8 @@ tasks:
     title: "Ver en el tablero si el mini PC está encendido y al día"
     description: "Una línea arriba que diga si el mini PC está encendido y si tiene la última versión del programa."
     why: "Tras aprobar un cambio no se sabe si el mini PC ya lo tiene."
-    status: en_curso
+    status: revision
+    pr: https://github.com/dhexen/tablero/pull/26
+    agent_branch: agente/T-030-version-mini-pc
     created: 2026-12-11
     updated: 2026-12-11
