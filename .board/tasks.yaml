@@ -136,6 +136,8 @@ tasks:
     title: "Simplificar el tablero: solo ver y lanzar tareas, con el plan listo en pendiente"
     description: "El tablero y el programa del mini PC dejan de revisar, reintentar y dar instrucciones propias: muestran tareas, lanzan una conversación normal de Claude en el proyecto y el usuario da el visto bueno o contesta. Además, al crear una tarea se enciende el mini PC y Claude deja el plan de trabajo con la tarea aún en pendiente."
     why: "El usuario quiere que mande lo configurado en cada proyecto (su CLAUDE.md y su harness) y revisar él mismo, y no esperar al plan cuando pase la tarea a en curso."
-    status: en_curso
+    status: revision
+    pr: https://github.com/dhexen/tablero/pull/25
+    agent_branch: agente/T-029-simplificar-tablero
     created: 2026-12-11
     updated: 2026-12-11
