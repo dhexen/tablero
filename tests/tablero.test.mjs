@@ -42,8 +42,15 @@ function github(method, path, body) {
     if (m[3]) { G.merged.push(`${m[1]}#${m[2]}`); return ok({ merged: true }); }
     const states = G.states[`${m[1]}#${m[2]}`] || ["clean"];
     const st = states.length > 1 ? states.shift() : states[0];
+    if (st === "closed") return ok({ state: "closed", merged: false });
     return ok({ state: "open", merged: false, draft: false, mergeable: st === "unknown" ? null : st !== "dirty", mergeable_state: st, head: { ref: "agente/x", sha: "abc", repo: { full_name: m[1] } }, base: { ref: "main" } });
   }
+  if (path === `/repos/${REPO}/pulls`) return method === "POST" ? ok({ number: 12 }, 201) : ok([]);
+  if (path === `/repos/${REPO}`) return ok({ default_branch: "main" });
+  if (path.startsWith(`/repos/${REPO}/compare/`)) return ok({ ahead_by: 1 });
+  if (path === `/repos/${REPO}/contents/.rsc.json`) return G.rsc ? ok({ catalogVersion: G.rsc }) : ok({}, 404);
+  if (path.endsWith("/@ericrisco/rsc/latest")) return ok({ version: G.npm });
+  if (path === "/repos/ericrisco/rsc-harness/releases") return ok([{ tag_name: "v4.2.5", body: "* Arregla algo by @x in https://e.com/1" }]);
   if (path === "/repos/prueba/tablero/contents/estado.json") return G.pc ? ok(G.pc) : ok({}, 404);
   if (path === "/repos/prueba/tablero/commits") return ok([{ sha: "nuevo" }]);
   return ok({}, 404);
@@ -69,7 +76,7 @@ beforeEach(async () => {
     const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "*" };
     if (u.origin === origin || u.protocol === "data:" || u.protocol === "blob:") return q.continue();
     if (/js-yaml/.test(u.pathname)) return q.respond({ contentType: "text/javascript", body: YAML });
-    if (u.hostname !== "api.github.com") return q.abort();
+    if (u.hostname !== "api.github.com" && u.hostname !== "registry.npmjs.org") return q.abort();
     if (q.method() === "OPTIONS") return q.respond({ status: 204, headers: cors });
     let r = github(q.method(), decodeURIComponent(u.pathname), q.postData() ? JSON.parse(q.postData()) : null);
     if (typeof r === "function") r = r(/raw/.test(q.headers().accept || ""));
@@ -159,12 +166,45 @@ test("con varios pull requests los fusiona todos", async () => {
   await move("T-003");
   assert.deepEqual(G.merged, [`${REPO}#7`, "prueba/otro#9"]); assert.equal(status("T-003"), "hecho");
 });
-test("con conflictos no fusiona y deja pedir que se arreglen", async () => {
+test("con conflictos la manda al PC para que los resuelva y la cierre", async () => {
   G.states[`${REPO}#7`] = ["dirty"];
   await move("T-001");
-  assert.deepEqual(G.merged, []); assert.match(await dialog(), /conflictos/);
-  await press("Que el PC resuelva los conflictos");
-  await until(() => status("T-001") === "en_curso", "en curso"); assert.equal(field("T-001", "agent"), "cola");
+  assert.deepEqual(G.merged, []);
+  await until(() => status("T-001") === "en_curso", "en curso"); assert.equal(field("T-001", "agent"), "cola"); assert.equal(field("T-001", "agent_merge"), "true");
+});
+test("con la página desfasada, Hecho también fusiona", async () => {
+  const pr = `\n    pr: https://github.com/${REPO}/pull/7\n`;
+  await load(BOARD.replace(pr, "\n"));   // lo que ve la página: sin pull request
+  G.board = BOARD;                        // lo que hay ya en GitHub
+  await move("T-001");
+  assert.deepEqual(G.merged, [`${REPO}#7`]); assert.equal(status("T-001"), "hecho");
+});
+test("un pull request cerrado no deja la tarea en Hecho sin preguntar", async () => {
+  G.states[`${REPO}#7`] = ["closed"];
+  await move("T-001");
+  assert.equal(status("T-001"), "revision"); assert.match(await dialog(), /cerrado sin fusionar/);
+  await press("Descartar el cambio y cerrar la tarea");
+  await until(() => status("T-001") === "hecho", "en Hecho");
+});
+test("una rama sin pull request se fusiona igual", async () => {
+  await load(BOARD.replace('title: "Sin empezar"\n    status: pendiente', 'title: "Sin empezar"\n    status: revision\n    agent_branch: agente/y'));
+  await move("T-002");
+  assert.deepEqual(G.merged, [`${REPO}#12`]); assert.equal(status("T-002"), "hecho");
+});
+test("avisa de un harness nuevo: instalarlo crea una tarea y descartarlo lo calla", async () => {
+  G.rsc = "4.2.4"; G.npm = "4.2.5";
+  const load2 = async () => { await page.evaluate(async () => { state.harnessAt = 0; await loadHarness(); renderBanner(); }); return page.evaluate(() => document.getElementById("banner").innerText); };
+  assert.match(await load2(), /harness 4\.2\.4 → 4\.2\.5/);
+  const click = (l) => page.evaluate((x) => [...document.querySelectorAll("#banner button")].find((b) => b.textContent === x).click(), l);
+  await click("Instalar");
+  await until(() => /Actualizar el harness a 4.2.5/.test(G.board), "tarea creada");
+  assert.equal(status("T-004"), "en_curso"); assert.equal(field("T-004", "agent"), "cola");
+  await until(async () => /Ver T-004/.test(await page.evaluate(() => document.getElementById("banner").innerText)), "enlace a la tarea");
+  await load(BOARD); await load2(); await click("Descartar");
+  await until(() => /harness_descartada: "4.2.5"/.test(G.board), "descartada");
+  assert.doesNotMatch(await load2(), /harness/);
+  G.npm = "4.2.6"; assert.match(await load2(), /4\.2\.6/);
+  assert.deepEqual(errors, []);
 });
 test("si el plan falla se puede reintentar sin salir de pendiente", async () => {
   await load(BOARD.replace('title: "Sin empezar"', 'title: "Sin empezar"\n    agent: error\n    agent_session: s-1'));

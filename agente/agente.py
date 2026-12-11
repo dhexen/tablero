@@ -522,7 +522,7 @@ AWAY = """
 contesto en esta misma conversación."""
 
 WORK = """ Estás en la rama {branch}, que sale de {base}: haz commits en ella, pero no cambies de rama, ni hagas push, ni abras pull
-requests, ni edites .board/, aunque lo diga el CLAUDE.md: de eso se encarga el tablero, y la rama se fusiona cuando yo dé
+requests, ni edites .board/, aunque lo digan el CLAUDE.md o las skills: de eso se encarga el tablero, y la rama se fusiona cuando yo dé
 el visto bueno. Si hay que cambiar otro repo con copia en ../<dueño>__<repo>, hazlo en un worktree de esa copia y en una
 rama que también se llame {branch}.)"""
 
@@ -531,6 +531,10 @@ acaba con el plan entero escrito en tu mensaje, no en un fichero. Cuando lo apru
 
 GO = "Adelante: ya puedes hacer cambios."
 CONTINUE = "Sigue donde lo dejaste."
+MERGE = """He dado el visto bueno, pero la rama no se puede fusionar: {why}
+Pon esta rama al día con origin/{base} (`git merge origin/{base}`), resuelve los conflictos respetando lo que hacen los
+dos lados y comprueba que todo funciona. Cuando acabes se fusiona sola. Si no tienes claro con qué quedarte, deshaz con
+`git merge --abort` y pregúntame."""
 
 
 def archive_done(text, archived, limit):
@@ -1391,6 +1395,10 @@ def save_branch(d, base, tid, what, branch=None):
                            "no subo nada para no mezclar cambios.")
     # El tablero se deja como estaba en el punto del que salió la rama, para que el pull request no lo toque
     # (la rama principal puede ir por delante si la tarea se retomó tras preguntar).
+    if git(d, "ls-files", "-u").stdout.strip():   # fusión a medias: nunca se suben marcas de conflicto
+        log(f"{tid}: había una fusión con conflictos a medias; la deshago")
+        if git(d, "merge", "--abort", check=False).returncode:
+            raise RuntimeError("Ha quedado una fusión con conflictos a medias y no he podido deshacerla.")
     fork = git(d, "merge-base", "HEAD", f"origin/{base}").stdout.strip()
     if git(d, "diff", "--quiet", fork, "--", BOARD, check=False).returncode != 0:
         git(d, "checkout", fork, "--", BOARD)
@@ -1508,7 +1516,117 @@ def publish_siblings(cfg, repo, tid, title, branch, report):
     return lines, urls
 
 
-def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, use, model=None, session=None):
+def worktree_tips(d):
+    """Worktrees que abre Claude dentro del repo (.worktrees/, los del harness): {carpeta: (rama, commit)}."""
+    out, root = {}, os.path.realpath(os.path.join(d, ".worktrees"))
+    for block in git(d, "worktree", "list", "--porcelain").stdout.split("\n\n"):
+        info = dict(l.split(" ", 1) for l in block.splitlines() if " " in l)
+        path = os.path.realpath(info.get("worktree", ""))
+        if path.startswith(root + os.sep) and info.get("branch") and os.path.isdir(path):
+            out[path] = (info["branch"].removeprefix("refs/heads/"), info.get("HEAD"))
+    return out
+
+
+def gather_worktrees(d, tid, before):
+    """Junta en la rama de la tarea lo que Claude haya hecho en sus worktrees, para que nada se quede sin subir.
+    Solo los que han cambiado en este turno. Devuelve avisos para el informe."""
+    notes = []
+    for path, (wb, _) in worktree_tips(d).items():
+        git(path, "add", "-A")
+        if git(path, "diff", "--cached", "--quiet", check=False).returncode:
+            git(path, "commit", "-q", "-m", f"Agente: cambios sin commit de {tid}")
+        tip = git(path, "rev-parse", "HEAD").stdout.strip()
+        if before.get(path, (None, None))[1] == tip or git(d, "merge-base", "--is-ancestor", tip, "HEAD", check=False).returncode == 0:
+            continue
+        git(d, "add", "-A")   # lo que haya suelto en la rama de la tarea no debe impedir la fusión
+        if git(d, "diff", "--cached", "--quiet", check=False).returncode:
+            git(d, "commit", "-q", "-m", f"Agente: cambios sin commit de {tid}")
+        if git(d, "merge", "-q", "--no-edit", tip, check=False).returncode == 0:
+            continue
+        git(d, "merge", "--abort", check=False)
+        ref = f"agente/{tid.lower()}-aparte-{slug(wb)}"
+        pushed = git(d, "push", "-q", "-f", "origin", f"{tip}:refs/heads/{ref}", check=False).returncode == 0
+        notes.append("Claude trabajó también en otra carpeta y choca con esta rama: "
+                     + (f"está en la rama `{ref}`." if pushed else f"está solo en el PC, en {path}."))
+    return notes
+
+
+def merge_pr(url):
+    """Fusiona un pull request con gh. Devuelve None si queda fusionado, o el motivo."""
+    gh = shutil.which("gh")
+    if not gh or not re.search(r"/pull/\d+$", url):
+        return "no tiene un pull request que se pueda fusionar."
+    why = ""
+    for attempt in range(5):   # tras subir cambios, GitHub tarda unos segundos en saber si se puede
+        p = run([gh, "pr", "view", url, "--json", "state,isDraft,headRefName,headRepositoryOwner,headRepository,mergeable"], check=False)
+        try:
+            info = json.loads(p.stdout)
+        except ValueError:
+            return (p.stderr or p.stdout).strip()[-300:] or "GitHub no responde."
+        if info["state"] == "MERGED":
+            return None
+        if info["state"] == "CLOSED":
+            return "el pull request está cerrado sin fusionar."
+        if info.get("isDraft"):
+            run([gh, "pr", "ready", url], check=False)
+        if info.get("mergeable") == "CONFLICTING":
+            return "tiene conflictos."
+        for method in ("--merge", "--squash", "--rebase"):
+            p = run([gh, "pr", "merge", url, method], check=False)
+            if p.returncode == 0:
+                head = info.get("headRefName") or ""
+                m = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/", url)
+                same = f"{(info.get('headRepositoryOwner') or {}).get('login')}/{(info.get('headRepository') or {}).get('name')}"
+                if head.startswith("agente/") and m and same == m.group(1):
+                    run([gh, "api", "-X", "DELETE", f"repos/{same}/git/refs/heads/{head}"], check=False)
+                return None
+            why = (p.stderr or p.stdout).strip()[-300:]
+            if "not allowed" not in why.lower():
+                break
+        time.sleep(5)
+    return why or "GitHub no lo fusiona."
+
+
+def merge_all(*prs):
+    """Fusiona los pull requests de la tarea. Devuelve None si quedan todos fusionados, o el primer motivo."""
+    urls = list(dict.fromkeys(u for p in prs for u in (p or "").split()))
+    if not urls:
+        return "no tiene pull request."
+    for url in urls:
+        why = merge_pr(url)
+        if why:
+            return why
+    return None
+
+
+def ensure_harness(cfg, d, default):
+    """Si el proyecto lleva el harness rsc (.rsc.json), lo instala en esta copia con la versión que fija su rama por
+    defecto, que es la aprobada por el usuario. Sus archivos no van en git."""
+    p = git(d, "show", f"origin/{default}:.rsc.json", check=False)
+    if p.returncode:
+        return
+    version = str(json.loads(p.stdout).get("catalogVersion") or "")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        return
+    try:
+        with open(os.path.join(d, ".rsc", ".version"), encoding="utf-8") as f:
+            if f.read().strip() == version:
+                return
+    except OSError:
+        pass
+    log(f"{d}: instalo el harness {version}")
+    git(d, "checkout", "-q", "-f", "--detach", f"origin/{default}")
+    r = run(["npx", "-y", f"@ericrisco/rsc@{version}", "sync", "--target", "claude"], cwd=d, check=False, timeout=600,
+            env=claude_env(cfg))
+    git(d, "checkout", "-q", "-f", "--", ".", check=False)   # lo que toque de git solo cambia con una tarea revisada
+    git(d, "clean", "-q", "-fd", check=False)
+    if r.returncode:
+        raise RuntimeError(f"no he podido instalar el harness {version}: {(r.stderr or r.stdout).strip()[-400:]}")
+
+
+def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, use, model=None, session=None, merge=False,
+           worktrees=None):
+    report += "".join("\n\n" + x for x in gather_worktrees(d, tid, worktrees or {}))
     try:
         others, other_prs = publish_siblings(cfg, repo, tid, title, branch, report)
     except Exception as e:
@@ -1521,6 +1639,13 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, use, mod
     if ahead:
         git(d, "push", "-q", "-u", "origin", branch)
         pr = create_pr(cfg, repo, d, base, branch, f"{tid}: {title}", report)
+    merged = False
+    if merge and ok:
+        lines, blk = task_in(read_board(d, default) or "", tid)
+        why = merge_all(pr or get_field(lines, blk, "pr"), get_field(lines, blk, "pr_otros"), " ".join(other_prs))
+        merged = why is None
+        if not merged:
+            report += f"\n\nTodavía no se ha podido fusionar: {why}"
     gist = first_lines(report)   # para el aviso, sin el resumen de uso (que va aparte)
     summary = usage_summary(use, model)
     if summary:
@@ -1535,25 +1660,27 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, use, mod
 
     def changes(text):
         prs = pr_otros(text)
-        ch = {"pr_otros": prs, "status": "revision", "agent": "hecho" if ok else "error", "agent_notes": with_history(text, tid, notes),
+        ch = {"pr_otros": prs, "status": "hecho" if merged else "revision", "agent_merge": None, "agent": "hecho" if ok else "error", "agent_notes": with_history(text, tid, notes),
               "agent_session": session, "agent_branch": branch, **({"pr": pr} if pr else {}),
               "agent_request": None, "agent_stop": None, "updated": today(), **usage_fields(text, tid, use)}
         if model:
             ch["agent_model"] = model
+        if merged:
+            ch.update(agent_session=None, agent_branch=None)
         return ch
     try:
-        commit_board(d, default, tid, changes, f"Agente: {tid} a revisión")
+        commit_board(d, default, tid, changes, f"Agente: {tid} {'fusionada y hecha' if merged else 'a revisión'}")
     except Exception as e:
         # El trabajo ya está en la rama y en el pull request: que un fallo al escribir el informe no lo oculte.
         log(f"{repo} {tid}: no he podido guardar el informe completo ({e}); guardo lo esencial")
         commit_board(d, default, tid,
-                     lambda text: {"status": "revision", "agent": "hecho" if ok else "error", **({"pr": pr} if pr else {}),
+                     lambda text: {"status": "hecho" if merged else "revision", "agent_merge": None, "agent": "hecho" if ok else "error", **({"pr": pr} if pr else {}),
                                    "pr_otros": pr_otros(text), "agent_session": session, "agent_branch": branch,
                                    "agent_request": None, "agent_stop": None, "updated": today(), **usage_fields(text, tid, use),
                                    "agent_notes": with_history(text, tid, f"{stamp} · {'Terminado' if ok else 'Terminó con problemas'}. No he "
                                                   "podido guardar aquí el informe completo: está en el pull request.")},
                      f"Agente: {tid} a revisión")
-    notify(cfg, f"{tid} · {'lista para revisar' if ok else 'terminó con problemas'}",
+    notify(cfg, f"{tid} · {'fusionada y hecha' if merged else 'lista para revisar' if ok else 'terminó con problemas'}",
            f"{repo.split('/')[1]}: {title}\n\n{gist}" + (f"\n\n{summary}" if summary else ""), pr,
            kind="ok" if ok else "error",
            task=(repo, tid))
@@ -1640,8 +1767,24 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                f"{repo.split('/')[1]}: {title}" + (f"\n\n«{request[:300]}»" if request else ""), kind="inicio", task=(repo, tid))
     use = new_usage()
     branch = None
+    merge = not plan and str(fields.get("agent_merge") or "").lower() == "true"   # «Hecho»: fusionarla y cerrarla
     try:
         git(d, "fetch", "-q", "origin")
+        if merge:
+            why = merge_all(fields.get("pr"), fields.get("pr_otros"))
+            if why is None:
+                commit_board(d, default, tid, {"status": "hecho", "agent": "hecho", "agent_merge": None, "agent_session": None,
+                                               "agent_branch": None, "agent_request": None, "updated": today()},
+                             f"Agente: {tid} fusionada y hecha")
+                notify(cfg, f"{tid} · fusionada y hecha", f"{repo.split('/')[1]}: {title}", task=(repo, tid))
+                return
+            request = MERGE.format(why=why, base=base) + (f"\n\n{request}" if request else "")
+        try:
+            ensure_harness(cfg, d, default)
+        except Exception as e:
+            log(f"{repo} {tid}: harness: {e}")
+            notify(cfg, f"{repo.split('/')[1]}: harness sin instalar", str(e), kind="error", task=(repo, tid))
+        worktrees = worktree_tips(d)
         parent_note = parent_report = ""
         if plan:
             ref = f"origin/{work_branch or base}"
@@ -1694,7 +1837,8 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         if plan:
             finish_plan(cfg, repo, d, default, tid, title, r["ok"], report, use, model, session)
         else:
-            finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report + parent_report, use, model, session)
+            finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report + parent_report, use, model, session,
+                   merge=merge, worktrees=worktrees)
     except Exception as e:
         log(f"{repo} {tid}: error: {e}\n{traceback.format_exc()}")
         # Guardo la sesión y la rama: desde la ficha se puede «Reintentar donde se quedó» sin empezar de cero.
@@ -1707,7 +1851,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         try:
             commit_board(d, default, tid,
                          lambda text: {**({} if plan else {"status": "revision", "agent_branch": branch}),
-                                       "agent": "error", "agent_session": session, "agent_stop": None,
+                                       "agent": "error", "agent_session": session, "agent_stop": None, "agent_merge": None,
                                        "agent_request": None, "updated": today(), **usage_fields(text, tid, use),
                                        "agent_notes": with_history(text, tid, f"{datetime.datetime.now().strftime('%d/%m %H:%M')} · {failure}")},
                          f"Agente: {tid} falló")
@@ -1755,7 +1899,8 @@ def scan(cfg, wanted, skip=()):
                 if (get_field(lines, b, "agent") or "").lower() == wanted:
                     block = "\n".join(l[b["F"] - 2:] for l in lines[b["start"]:b["end"]])
                     fields = {k: get_field(lines, b, k)
-                              for k in ("agent_session", "agent_branch", "agent_model", "model", "agent_request", "pr", "status")}
+                              for k in ("agent_session", "agent_branch", "agent_model", "model", "agent_request", "pr", "pr_otros", "status",
+                                        "agent_merge")}
                     hit = repo, d, default, b["id"], block, get_field(lines, b, "title") or b["id"], fields
                     if (fields["status"] or "").lower() != "pendiente":
                         return hit
@@ -1779,7 +1924,7 @@ def recover(cfg):
         log(f"{repo} {tid}: quedó a medias de una ejecución anterior")
         stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
         commit_board(d, default, tid,
-                     lambda text: {**({} if pending else {"status": "revision"}), "agent": "error", "updated": today(),
+                     lambda text: {**({} if pending else {"status": "revision"}), "agent": "error", "agent_merge": None, "updated": today(),
                                    "agent_notes": with_history(text, tid, f"{stamp} · Se cortó a mitad: se apagó el PC o "
                                                                "se reinició el programa. Puedes reintentarla desde aquí.")},
                      f"Agente: {tid} se cortó")

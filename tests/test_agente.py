@@ -122,6 +122,65 @@ class Agente(unittest.TestCase):
         self.assertIn("Tú · ", self.field("agent_notes"))
         self.assertEqual(len(self.calls), 4)   # una llamada por turno: ni revisión ni reintentos
 
+    def visto_bueno(self, *motivos):
+        self.put(status="en_curso", agent="cola")
+        self.turn(text="Hecho", escribe="saludo.txt")
+        self.put(status="en_curso", agent="cola", agent_merge="true")
+        motivos = list(motivos)
+        self.a.merge_all = lambda *prs: motivos.pop(0)
+        self.calls.clear()
+
+    def test_hecho_fusiona_sin_gastar_claude_si_se_puede(self):
+        self.visto_bueno(None)
+        self.a.process(self.cfg, *self.a.scan(self.cfg, "cola"))
+        self.assertEqual(self.calls, [])
+        self.assertEqual((self.field("status"), self.field("agent_merge")), ("hecho", None))
+
+    def test_hecho_con_conflictos_los_resuelve_y_la_cierra(self):
+        self.visto_bueno("tiene conflictos.", None)
+        c = self.turn(text="Resueltos")
+        self.assertIn("git merge origin/main", c["prompt"])
+        self.assertEqual((self.field("status"), self.field("agent_branch")), ("hecho", None))
+
+    def test_hecho_que_sigue_sin_poder_fusionarse_queda_en_revision(self):
+        self.visto_bueno("tiene conflictos.", "tiene conflictos.")
+        self.turn(text="¿Con cuál me quedo?")
+        self.assertEqual((self.field("status"), self.field("agent_merge")), ("revision", None))
+        self.assertIn("no se ha podido fusionar", self.field("agent_notes"))
+
+    def test_nunca_sube_marcas_de_conflicto(self):
+        d = self.a.ensure_clone(self.cfg, "prueba/demo")
+
+        def choque():
+            for rama, texto in (("otra", "a"), ("agente/t-001-poner-un-saludo", "b")):
+                sh(d, "checkout", "-q", "-B", rama, "origin/main") if rama == "otra" else sh(d, "checkout", "-q", rama)
+                with open(os.path.join(d, "x.txt"), "w") as f:
+                    f.write(texto)
+                sh(d, "add", "x.txt")
+                sh(d, "commit", "-qm", texto)
+            subprocess.run(["git", "merge", "otra"], cwd=d, capture_output=True)
+        self.put(status="en_curso")
+        self.turn(durante=choque)
+        self.assertEqual(sh(self.remote, "show", "agente/t-001-poner-un-saludo:x.txt").strip(), "b")
+
+    def test_lo_hecho_en_un_worktree_acaba_en_la_rama_de_la_tarea(self):
+        d = self.a.ensure_clone(self.cfg, "prueba/demo")
+
+        def aparte():
+            wt = os.path.join(d, ".worktrees", "idea")
+            sh(d, "worktree", "add", "-q", wt, "-b", "idea")
+            with open(os.path.join(wt, "aparte.txt"), "w") as f:
+                f.write("hola")
+        with open(os.path.join(d, ".git", "info", "exclude"), "a") as f:
+            f.write("\n.worktrees/\n")
+        self.put(status="en_curso")
+        self.turn(durante=aparte)
+        self.assertIn("aparte.txt", sh(self.remote, "ls-tree", "--name-only", "agente/t-001-poner-un-saludo"))
+        # El worktree que ya estaba no se cuela en otra tarea.
+        self.put("T-002", status="en_curso", agent="cola")
+        self.turn(escribe="otra.txt")
+        self.assertNotIn("aparte.txt", sh(self.remote, "ls-tree", "--name-only", "agente/t-002-otra"))
+
     def test_sin_plan_previo(self):
         self.put(status="en_curso")
         c = self.turn()
