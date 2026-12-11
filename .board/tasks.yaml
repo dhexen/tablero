@@ -10,7 +10,7 @@
 #     updated: 2026-12-05
 project: tablero
 description: "Tablero kanban que lee .board/tasks.yaml de todos los repos vía la API de GitHub"
-updated: 2026-12-10
+updated: 2026-12-11
 tasks:
   - id: T-023
     title: "Que el PC trabaje igual que una sesión de VS Code"
@@ -145,8 +145,7 @@ tasks:
     title: "Ver en el tablero si el mini PC está encendido y al día"
     description: "Una línea arriba que diga si el mini PC está encendido y si tiene la última versión del programa."
     why: "Tras aprobar un cambio no se sabe si el mini PC ya lo tiene."
-    status: revision
+    status: hecho
     pr: https://github.com/dhexen/tablero/pull/26
-    agent_branch: agente/T-030-version-mini-pc
     created: 2026-12-11
     updated: 2026-12-11
