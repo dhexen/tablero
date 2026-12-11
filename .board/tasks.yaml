@@ -148,3 +148,10 @@ tasks:
     pr: https://github.com/dhexen/tablero/pull/26
     created: 2026-12-11
     updated: 2026-12-11
+  - id: T-031
+    title: "Que Hecho fusione siempre, y aviso de versiones nuevas del harness"
+    description: "Una tarea solo pasa a Hecho si su cambio queda fusionado; si hay conflictos, se enciende el mini PC, Claude los resuelve y se cierra sola. Además, el tablero avisa cuando hay una versión nueva del harness en un proyecto, con botones para instalarla o descartarla."
+    why: "La T-040 de hellotalk quedó en Hecho sin fusionar y sin aviso. El harness va a quedar con la versión fija."
+    status: en_curso
+    created: 2026-12-11
+    updated: 2026-12-11
