@@ -549,14 +549,16 @@ subtareas (de 2 a 6) en un bloque como este, una por línea:
 - Título corto | qué hacer y cómo comprobarlo
 ```
 
-Cada una la hará otro Claude en una conversación nueva, que solo verá la tarea, esta lista y los commits anteriores: pon
-en cada línea lo que necesite saber. Si es un cambio pequeño, no pongas el bloque.)"""
+Cada una la hará otro Claude en una conversación nueva, que NO verá este plan: solo la tarea, esta lista, lo que yo haya
+contestado y los commits anteriores. Haz que cada línea sea autosuficiente: qué cambiar, dónde y cómo se comprueba. La
+última subtarea ha de ser «Comprobar la tarea entera»: la prueba de punta a punta de lo que pide la petición, con lo
+que dicte el CLAUDE.md del proyecto. Si es un cambio pequeño, no pongas el bloque.)"""
 
 STEP = """
 
 Esta tarea tiene un plan aprobado, dividido en subtareas. Haz SOLO la subtarea {n} de {total}: «{title}».{detail}
 Las anteriores ya están hechas y guardadas en la rama (míralas con `git log --stat origin/{base}..HEAD` si lo necesitas).
-No adelantes las siguientes.{plan}{said}
+No adelantes las siguientes.{said}
 
 Antes de acabar, comprueba tu cambio como diga el CLAUDE.md del proyecto y haz un commit (título «{tid} ({n}/{total}):
 …», salvo que el proyecto pida otro formato). Cuando la subtarea esté acabada y comprobada, termina tu mensaje con una
@@ -2253,15 +2255,11 @@ def step_prompt(text, tid, base, at, items):
     """Lo que necesita saber la conversación nueva de una subtarea, además de la tarea y las reglas."""
     lines, blk = task_in(text, tid)
     entries = [e.split(STEPS_SEP)[0].strip() for e in (get_field(lines, blk, "agent_notes") or "").split(HISTORY_SEP)]
-    plans = [e.partition("\n")[2].strip() for e in entries if "· Plan de trabajo." in e.partition("\n")[0]]
-    plan = PLAN_BLOCK.sub("", plans[-1]).strip() if plans else ""
     said = [e.partition("\n")[2].strip() for e in entries if e.startswith("Tú · ")]
-    plan = (f"\n\nEl plan que aprobé (si no coincide con la lista de subtareas, manda la lista):\n\n{plan[:4000]}"
-            if plan else "")
     said = "\n\nLo que te he ido contestando en esta tarea:\n- " + "\n- ".join(said)[-2000:] if said else ""
     item = items[at]
     detail = f"\n{item['notes']}" if item.get("notes") else ""
-    return STEP.format(n=at + 1, total=len(items), title=item["title"], detail=detail, base=base, tid=tid, plan=plan,
+    return STEP.format(n=at + 1, total=len(items), title=item["title"], detail=detail, base=base, tid=tid,
                        said=said, done=STEP_DONE)
 
 
