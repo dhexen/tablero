@@ -553,6 +553,45 @@ class Agente(unittest.TestCase):
         self.assertEqual(lim["seven_day"]["resetsAt"], 1797701738)
         self.assertEqual(lim["five_hour"]["utilization"], 0.0)
 
+    def test_uso_de_la_suscripcion_de_codex(self):
+        m = self.a
+        home = os.path.join(self.t, "codex")
+        cfg = {"codex_home": home}
+        self.assertIsNone(m.codex_usage(cfg))   # sin carpeta
+
+        def rollout(name, lines, mtime):
+            d = os.path.join(home, "sessions", "2026", "12", "12")
+            os.makedirs(d, exist_ok=True)
+            f = os.path.join(d, name)
+            with open(f, "w") as fh:
+                for x in lines:
+                    fh.write((x if isinstance(x, str) else json.dumps(x)) + "\n")
+            os.utime(f, (mtime, mtime))
+
+        def ev(p, s, plan="plus"):
+            return {"payload": {"type": "token_count", "rate_limits": {
+                "primary": p, "secondary": s, "plan_type": plan}}}
+
+        w5 = lambda u: {"used_percent": u, "window_minutes": 300, "resets_at": 111}
+        w7 = lambda u: {"used_percent": u, "window_minutes": 10080, "resets_at": 222}
+        rollout("rollout-viejo.jsonl", [ev(w5(90.0), w7(90.0))], 1000)
+        rollout("rollout-nuevo.jsonl", ["basura", ev(w5(10.0), w7(20.0)), ev(w5(50.0), w7(25.0))], 2000)
+        u = m.codex_usage(cfg)
+        self.assertEqual(u["five_hour"], {"utilization": 0.5, "resetsAt": 111})
+        self.assertEqual(u["seven_day"], {"utilization": 0.25, "resetsAt": 222})
+        self.assertEqual(u["plan"], "plus")
+        self.assertTrue(u["updated"])
+        # las ventanas se asignan por minutos, no por primary/secondary
+        rollout("rollout-vuelta.jsonl", [ev(w7(30.0), w5(40.0))], 3000)
+        u = m.codex_usage(cfg)
+        self.assertEqual(u["five_hour"]["utilization"], 0.4)
+        self.assertEqual(u["seven_day"]["utilization"], 0.3)
+        # formato raro o vacío: None
+        rollout("rollout-raro.jsonl", [ev({"used_percent": "x", "window_minutes": 5}, None)], 4000)
+        self.assertIsNone(m.codex_usage(cfg))
+        rollout("rollout-vacio.jsonl", [], 5000)
+        self.assertIsNone(m.codex_usage(cfg))
+
     def test_uso_de_claude_y_codex_por_separado(self):
         m, cfg, b = self._codex("codex_exec_nueva.jsonl")
         cfg["usage_repo"] = "x/tablero"

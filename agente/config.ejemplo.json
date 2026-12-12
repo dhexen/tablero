@@ -19,6 +19,7 @@
   "claude_args": ["--dangerously-skip-permissions"],
   "engines": ["claude", "codex"],
   "codex": "codex",
+  "codex_home": "",
   "codex_args": ["-c", "project_doc_fallback_filenames=[\"CLAUDE.md\"]"],
   "codex_sandbox": "workspace-write",
   "code": "code",

@@ -49,6 +49,7 @@ DEFAULTS = {
     # Codex CLI (T-034), el relevo de Claude cuando se acaba su cuota. `codex` puede ser la ruta completa (si no
     # está en el PATH del servicio se busca en mise). Los `codex_args` van antes de «exec»; por defecto, que lea CLAUDE.md.
     "codex": "codex",
+    "codex_home": "",            # carpeta de Codex para leer su uso; vacío: $CODEX_HOME o ~/.codex
     "codex_args": ["-c", 'project_doc_fallback_filenames=["CLAUDE.md"]'],
     # Herramientas en orden de preferencia. Sin «codex» la cuota agotada de Claude solo hace esperar a la renovación.
     "engines": ["claude"],
@@ -1271,6 +1272,52 @@ def codex_limits(session):
             out[dst] = {"utilization": None if pct is None else float(pct) / 100, "resetsAt": w.get("resets_at"),
                         "window_minutes": w.get("window_minutes")}
     return out or None
+
+
+def codex_usage(cfg):
+    """Uso de la suscripción de Codex/OpenAI (T-035): el último `rate_limits` de un `token_count` del fichero de
+    sesión más reciente de <codex_home>/sessions. Cada ventana se asigna por sus minutos (300 = 5 h, 10080 = semana).
+    {"five_hour": {utilization 0-1, resetsAt}, "seven_day": {…}, "plan", "updated"} o None si no hay dato."""
+    home = cfg.get("codex_home") or os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    files = []
+    for f in glob.glob(os.path.join(os.path.expanduser(home), "sessions", "**", "rollout-*.jsonl"), recursive=True):
+        try:
+            files.append((os.path.getmtime(f), f))
+        except OSError:
+            pass
+    if not files:
+        return None
+    rl = None
+    try:
+        with open(max(files)[1], encoding="utf-8") as fh:
+            for line in fh:
+                if '"token_count"' in line and '"rate_limits"' in line:
+                    try:
+                        x = (json.loads(line).get("payload") or {}).get("rate_limits")
+                    except (ValueError, AttributeError):
+                        continue
+                    if isinstance(x, dict):
+                        rl = x
+    except OSError:
+        return None
+    if not rl:
+        return None
+    out = {}
+    for w in (rl.get("primary"), rl.get("secondary")):
+        if not isinstance(w, dict):
+            continue
+        key = {300: "five_hour", 10080: "seven_day"}.get(w.get("window_minutes"))
+        try:
+            pct = float(w["used_percent"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if key:
+            out[key] = {"utilization": pct / 100, "resetsAt": w.get("resets_at")}
+    if not out:
+        return None
+    out["plan"] = rl.get("plan_type")
+    out["updated"] = now_iso()
+    return out
 
 
 CODEX_LIMIT_TEXT = re.compile(r"usage limit", re.I)
