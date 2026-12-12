@@ -1050,8 +1050,12 @@ def publish_live(cfg, force=False):
         for d in tareas:
             if d.get("sesion"):
                 d["conversacion"] = conv_file(d["repo"], d["id"])
-        if LIVE["limits"]:
-            files["uso.json"] = {"updated": LIVE["limits_at"], **LIVE["limits"]}
+        if LIVE["limits"] or LIVE.get("limits_codex"):
+            # Claude en las claves de siempre (index.html antiguo); Codex aparte en «codex»
+            uso = {"updated": LIVE.get("limits_at") or LIVE["limits_codex_at"], **(LIVE["limits"] or {})}
+            if LIVE.get("limits_codex"):
+                uso["codex"] = {"updated": LIVE["limits_codex_at"], **LIVE["limits_codex"]}
+            files["uso.json"] = uso
         LIVE["dirty"], LIVE["pushed"] = False, time.time()
     for d in tareas:
         if d.get("conversacion"):
@@ -1239,7 +1243,7 @@ def codex_model(cfg, model):
 
 def codex_limits(session):
     """Uso de la suscripción de Codex: el último `token_count` del fichero de sesión (--json no lo emite).
-    {"five_hour": {...}, "seven_day": {...}} con utilization (%) y resets_at (epoch), o None."""
+    {"five_hour": {...}, "seven_day": {...}} con utilization (0-1) y resetsAt (epoch), o None."""
     if not session:
         return None
     home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
@@ -1263,7 +1267,8 @@ def codex_limits(session):
     for src, dst in (("primary", "five_hour"), ("secondary", "seven_day")):
         w = rl.get(src)
         if isinstance(w, dict):
-            out[dst] = {"utilization": w.get("used_percent"), "resets_at": w.get("resets_at"),
+            pct = w.get("used_percent")   # mismo formato que Claude: utilization 0-1 y resetsAt (epoch)
+            out[dst] = {"utilization": None if pct is None else float(pct) / 100, "resetsAt": w.get("resets_at"),
                         "window_minutes": w.get("window_minutes")}
     return out or None
 
@@ -1295,8 +1300,8 @@ def codex_limit_info(events, limits):
             if t <= now:
                 t += datetime.timedelta(days=1)
             return True, t.isoformat(timespec="seconds")
-    ends = [w["resets_at"] for w in (limits or {}).values()
-            if isinstance(w, dict) and w.get("resets_at") and (w.get("utilization") or 0) >= 100]
+    ends = [w["resetsAt"] for w in (limits or {}).values()
+            if isinstance(w, dict) and w.get("resetsAt") and (w.get("utilization") or 0) >= 1]
     if ends:
         return True, datetime.datetime.fromtimestamp(min(ends)).astimezone().isoformat(timespec="seconds")
     return True, None
@@ -1352,6 +1357,8 @@ def run_codex(cfg, d, prompt, session=None, model=None, plan=False):
     n = lambda k: sum(int(u.get(k) or 0) for u in done)
     tokens, out, cache = n("input_tokens") + n("output_tokens"), n("output_tokens"), n("cached_input_tokens")
     limits = codex_limits(sid)
+    if limits:
+        publish_usage(cfg, limits, "codex")
     base = {"session": sid, "cost": 0.0, "tokens": tokens, "out": out, "cache": cache, "limits": limits}
     limited, resets_at = codex_limit_info(events, limits)
     if limited:   # cuota agotada: no es un fallo, quien llama espera a la renovación
@@ -1459,14 +1466,17 @@ def usage_repo(cfg):
     return cfg.get("usage_repo") or next((r for r in cfg["repos"] if r.split("/")[-1] == "tablero"), None)
 
 
-def publish_usage(cfg, limits):
+def publish_usage(cfg, limits, engine="claude"):
     """Deja el último uso de la suscripción en uso.json, en una rama aparte del repo del tablero con un solo commit
     (se reescribe cada vez: no llena el historial ni toca la rama principal)."""
     if not usage_repo(cfg) or not limits:
         return
     with LIVE["lock"]:
-        LIVE["limits"] = {k: limits[k] for k in ("five_hour", "seven_day") if isinstance(limits.get(k), dict)}
-        LIVE["limits_at"] = now_iso()
+        mine = {k: limits[k] for k in ("five_hour", "seven_day") if isinstance(limits.get(k), dict)}
+        if engine == "codex":
+            LIVE["limits_codex"], LIVE["limits_codex_at"] = mine, now_iso()
+        else:
+            LIVE["limits"], LIVE["limits_at"] = mine, now_iso()
     publish_live(cfg, force=True)
     USAGE_STATE["published"] = time.time()
 
@@ -1586,7 +1596,9 @@ def limits_line(limits):
 
 def usage_summary(use, model=None):
     """Resumen de una ejecución para el informe y el aviso: modelo, coste, tokens y uso restante."""
-    bits = [f"Modelo: {model}" if model else "",
+    eng = getattr(CURRENT, "engine", None)
+    bits = [f"Herramienta: {ENGINE_NAMES.get(eng, eng)}" if eng else "",
+            f"Modelo: {model}" if model else "",
             f"coste aproximado: {use['cost']:.2f} USD" if use["cost"] else "",
             f"tokens: {fmt_tokens(use['tokens'])} ({fmt_tokens(use['out'])} de salida, "
             f"{fmt_tokens(use['cache'])} leídos de caché)" if use["tokens"] else ""]

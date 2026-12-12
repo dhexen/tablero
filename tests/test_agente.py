@@ -550,7 +550,19 @@ class Agente(unittest.TestCase):
             f.write(json.dumps({"payload": {"type": "token_count", "rate_limits": json.load(open(fx))}}) + "\n")
         lim = m.codex_limits("abc")
         self.assertEqual(lim["five_hour"]["window_minutes"], 300)
-        self.assertEqual(lim["seven_day"]["resets_at"], 1797701738)
+        self.assertEqual(lim["seven_day"]["resetsAt"], 1797701738)
+        self.assertEqual(lim["five_hour"]["utilization"], 0.0)
+
+    def test_uso_de_claude_y_codex_por_separado(self):
+        m, cfg, b = self._codex("codex_exec_nueva.jsonl")
+        cfg["usage_repo"] = "x/tablero"
+        m.publish_live = lambda cfg, force=False: None
+        w = {"utilization": 0.3, "resetsAt": 1}
+        m.publish_usage(cfg, {"five_hour": w})
+        m.publish_usage(cfg, {"five_hour": {**w, "utilization": 0.1}, "seven_day": w}, "codex")
+        self.assertEqual(m.LIVE["limits"], {"five_hour": w})
+        self.assertEqual(m.LIVE["limits_codex"]["five_hour"]["utilization"], 0.1)
+        self.assertIn("seven_day", m.LIVE["limits_codex"])
 
     def test_conversacion_perdida(self):
         self.turn()

@@ -1559,7 +1559,7 @@ const MODELS = [
   { key: "opus", label: "Opus", hint: "caro: diseño, bugs difíciles, refactors grandes" },
   { key: "opusplan", label: "Opus + Sonnet", hint: "Opus prepara el plan y Sonnet lo hace" },
 ];
-const modelLabel = (k) => (MODELS.find((m) => m.key === k) || { label: k }).label;
+const modelLabel = (k) => String(k).startsWith("codex/") ? `Codex · ${String(k).slice(6) || "por defecto"}` : (MODELS.find((m) => m.key === k) || { label: k }).label;
 /* ---------- Markdown del informe: tablas, código, listas, enlaces y gráficos ---------- */
 /* Todo se construye con nodos de texto (nada de innerHTML): el informe nunca puede inyectar HTML. */
 const MD_INLINE_SRC = /`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>)\]]+)|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])/g;
@@ -2122,8 +2122,8 @@ function renderUsage() {
   if (pc) box.append(pc);
   if (!u) return;
   const hm = (d) => d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
-  const win = (key, label) => {
-    const w = u[key];
+  const win = (key, label, src = u) => {
+    const w = src[key];
     if (!w || w.utilization == null) return null;
     const reset = w.resetsAt ? new Date(w.resetsAt * 1000) : null;
     const expired = reset && reset.getTime() <= Date.now();
@@ -2139,7 +2139,10 @@ function renderUsage() {
       when && !expired ? h("small", null, `↻ ${when}`) : null);
   };
   const updated = u.updated ? new Date(u.updated) : null;
+  const cx = u.codex && typeof u.codex === "object" ? u.codex : null;   // Codex (OpenAI), aparte de Claude
   box.append(h("span", { class: "ut" }, "Claude"), win("five_hour", "5 h"), win("seven_day", "semana"),
+    cx ? h("span", { class: "ut", "data-engine": "codex" }, "Codex") : null,
+    cx ? win("five_hour", "5 h", cx) : null, cx ? win("seven_day", "semana", cx) : null,
     updated && !isNaN(updated) ? h("small", { title: "Cuándo lo midió el PC" }, minutesAgo(updated)) : null);
 }
 
