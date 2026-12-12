@@ -195,7 +195,7 @@ tasks:
   - id: T-036
     title: "Tarea T-031 de ani-web-arr"
     description: "La tarea T-031 de ani-web-arr se ha pasado a hecha pero no he visto la actualización en la web. Como esta web necesita de hacer el publish desde un .bat creo que en este proyecto solo se hace un commit y ya esta en el momento de marcarlo como hecho. En este proyecto se debería modificar y cuando se marca una tarea como hecho además del commit se tiene que lanzar el .bat para hacer el update"
-    status: pendiente
+    status: hecho
     agent: plan
     created: 2026-12-12
     updated: 2026-12-12
