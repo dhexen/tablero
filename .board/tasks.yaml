@@ -68,12 +68,13 @@ tasks:
     title: "Subtareas reales: Opus planifica, se aprueba y Sonnet las hace de una en una"
     description: "Que el plan de Opus salga como lista de subtareas en la ficha, se pueda editar y aprobar, y el PC las haga con Sonnet de una en una, cada una en una conversación nueva, con commit y comprobaciones."
     why: "Petición del usuario: quiere aprobar un plan por subtareas, ejecutar con el modelo barato y que el contexto no se acumule."
-    status: en_curso
+    status: revision
     priority: media
     area: agente
     created: 2026-12-12
     updated: 2026-12-12
-    notes: "Plan preparado con Opus el 12/12; no hay nada implementado. Ojo: deshace en parte T-023 (quitó el proceso por subtareas de T-022) y T-029. Sin subtareas, todo seguiría como hoy. Empezar solo cuando las decisiones estén tomadas."
+    notes: "12/12: hecho en la rama agente/t-033-subtareas-reales (sin fusionar). Pasan 24 pruebas del agente y 20 del tablero (en Edge, Windows) y pyflakes. Falta la prueba real en el mini PC, que solo se puede hacer después de fusionar."
+    agent_branch: agente/t-033-subtareas-reales
     subtasks:
       - title: "Decidir: deshacer en parte T-023 y T-029"
         status: hecho
@@ -97,31 +98,31 @@ tasks:
         status: hecho
         notes: "Elegido 12/12: la recomendada. Recomendado: solo antes de aprobar. Alternativa: también en Revisión si quedan pendientes."
       - title: "Actualizar CLAUDE.md y README del agente"
-        status: pendiente
+        status: hecho
         notes: "Describir agent_subtasks, models.plan, models.work y max_subtasks. Comprobar que el apartado del agente no se contradice."
       - title: "Aviso PLAN con bloque de subtareas y función que lo lee"
-        status: pendiente
+        status: hecho
         notes: "Bloque ```subtareas con líneas «- título | detalle»; pedir 2-6, aceptar hasta 10. Pruebas: bien formado, sin bloque, demasiadas líneas, barra en el detalle."
       - title: "finish_plan guarda las subtareas y agent_subtasks"
-        status: pendiente
+        status: hecho
         notes: "Sustituir solo si ninguna ha empezado; añadir a INTERNAL_FIELDS. Prueba: con bloque quedan pendientes, sin bloque como hoy."
       - title: "Ejecutar una subtarea en process()"
-        status: pendiente
+        status: hecho
         notes: "Conversación nueva salvo reintento o respuesta, modelo sonnet, aviso STEP. Prueba: la primera arranca sin sesión y dice 1/N."
       - title: "Cerrar cada subtarea y encadenar la siguiente (finish_step)"
-        status: pendiente
+        status: hecho
         notes: "Commit, push, marcar hecha y agent: cola; la última pasa a finish() con un solo PR; usar own_commits para «ha cambiado». Prueba con 3 subtareas y 2 avisos."
       - title: "Preguntas, fallos y parada a mitad"
-        status: pendiente
+        status: hecho
         notes: "La tarea pasa a revisión con la subtarea en curso y su sesión; al contestar sigue ahí; «Empezar de cero» las deja pendientes. Probar también recover()."
       - title: "Compatibilidad con tareas sin agent_subtasks"
-        status: pendiente
+        status: hecho
         notes: "Subtareas escritas a mano (Decidir) no se ejecutan solas; las pruebas actuales pasan sin cambios."
       - title: "Tablero: editar las subtareas antes de aprobar"
-        status: pendiente
+        status: hecho
         notes: "Cuadro de texto con una por línea; «Adelante» guarda la lista y pone en_curso y cola. Prueba en tablero.test.mjs."
       - title: "Tablero: mostrar la subtarea en curso"
-        status: pendiente
+        status: hecho
         notes: "«Subtarea n/N» en la tarjeta y en la vista en directo. Prueba y captura con Chrome headless."
       - title: "Prueba real en el mini PC"
         status: pendiente
