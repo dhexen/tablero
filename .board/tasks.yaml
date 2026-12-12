@@ -211,7 +211,7 @@ tasks:
     title: "Revisión tarea T-034"
     description: "La tarea t-34 del tablero es la primera que se ha hecho usando el harness y la nueva manera de hacerlo. Me puedes analizar como ha ido? Se han cumplido todos los pasos? Añadirias algo más? Quitarías algo?\n\nEsto sirve para todos los proyectos que hay en el tablero?"
     status: pendiente
-    agent: cola
+    agent: trabajando
     created: 2026-12-12
     updated: 2026-12-12
     agent_session: "032852bd-da24-4f58-aeb9-fd4e3374fe60"
