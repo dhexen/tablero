@@ -129,7 +129,7 @@ tasks:
   - id: T-034
     title: "Uso de codex"
     description: "Estoy pensando en hacer una suscripcion a openAI también para usar su codex code ya que la suscripción de claude se queda pequeña y me parece muy caro pagar el siguiente de 100€.\n\nMi pregunta es, podrían convivir los dos modelos y cuando se acabe la cuota de uno ya sea por las 5h o la semanal, usar el otro modelo?\n\nComo funcionaria?"
-    status: revision
+    status: hecho
     agent: hecho
     created: 2026-12-12
     updated: 2026-12-12
@@ -138,9 +138,7 @@ tasks:
     agent_cost: 2.4893
     agent_tokens: 3951797
     agent_subtasks: "true"
-    agent_branch: agente/t-034-uso-de-codex
     pr: "https://github.com/dhexen/tablero/pull/29"
-    agent_session: "40f371d2-75cc-4229-8690-1917f4ffc4cc"
     subtasks:
       - title: "Instalar y estudiar Codex CLI"
         status: hecho
