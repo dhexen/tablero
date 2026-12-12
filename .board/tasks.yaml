@@ -161,3 +161,10 @@ tasks:
       - title: Documentar
         status: pendiente
         notes: "Actualizar agente/README.md y la sección «Agente del PC Linux» de CLAUDE.md (relevo, agent_engine, engines, espera por cuota, cómo hacer que Codex lea CLAUDE.md). Pasar todas las pruebas: python3 -m unittest discover -s tests -p \"test_*.py\" y npm test."
+  - id: T-035
+    title: "Consumo de OpenAI"
+    description: "Tenemos el consumo semanal y diario de claude, estaría bien poner también lo mismo para OpenAI"
+    status: pendiente
+    agent: cola
+    created: 2026-12-12
+    updated: 2026-12-12
