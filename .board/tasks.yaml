@@ -191,7 +191,7 @@ tasks:
         notes: "En index.html, renderUsage: que win() reciba el objeto de ventanas; tras el grupo de Claude, si state.usage.openai tiene ventanas, añadir un .ut «OpenAI» con «5 h» y «semana» y su small «hace X min» (de openai.updated); el title de una ventana renovada dice «llega en menos de una hora». Cambiar el aria-label de #usage a «Uso de las suscripciones de Claude y OpenAI» y el comentario de loadUsage. En tests/tablero.test.mjs: que el GitHub simulado sirva /repos/prueba/tablero/contents/uso.json desde G.uso (como estado.json con G.pc) y un test que compruebe que se ven Claude y OpenAI con sus %, y que sin openai no sale «OpenAI». Pasar npm test y hacer una captura headless en escritorio y en móvil."
         result: "La subtarea 3 está hecha y guardada en el commit `25ba3cf`. Las 22 pruebas de `npm test` pasan. - `index.html`: tras el grupo de Claude sale el grupo «OpenAI» con «5 h» y «semana» y su «hace X min». Solo aparece si `uso.json` trae `openai`. El aviso de ventana renovada ya decía «en menos de una hora"
       - title: "Documentar y cerrar"
-        status: pendiente
+        status: en_curso
         notes: "Añadir una línea en CLAUDE.md (sección del agente, donde habla de uso.json/estado.json) y en agente/README.md: uso.json lleva también el uso de la suscripción de Codex/OpenAI (5 h y semana) si Codex está instalado y con sesión en el PC; se refresca cada usage_refresh_minutes con una consulta mínima; \"codex\": \"\" lo desactiva. Pasar las dos baterías de pruebas."
   - id: T-036
     title: "Tarea T-031 de ani-web-arr"
