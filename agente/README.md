@@ -124,6 +124,8 @@ Los informes pueden llegar a 16.000 caracteres, el «Paso a paso» a 12.000 (cad
 
 ## Codex CLI (T-034, en preparación)
 
+Sesión iniciada con ChatGPT Plus (`codex login status`). **Ruta:** `codex` está en `~/.local/share/mise/installs/node/lts/bin`; en el PATH de ssh/del servicio solo suele estar el shim de mise (`~/.local/share/mise/shims/codex`). Al escribir `run_codex`, comprobar el PATH del servicio o fijar la ruta completa en la config (`"codex"`).
+
 Instalado en el mini PC con `npm i -g @openai/codex` (versión probada: `codex-cli 0.177.3`; comprobar con `codex --version`).
 Todavía no lo usa `agente.py`.
 
@@ -138,7 +140,7 @@ Sin sesión, `codex exec` falla con «Not logged in». Alternativas: `codex logi
 - Sandbox: `-s read-only` (modo plan: no cambia nada), `-s workspace-write` (trabajar) o `-s danger-full-access`.
 - Sin pedir permisos: la opción global `-a never` va **antes** de `exec` (`codex -a never exec …`; `exec` no la tiene propia), o `-c 'approval_policy="never"'` (que sirve también con `resume`). Con `never`, los fallos se devuelven al modelo sin preguntar. `--dangerously-bypass-approvals-and-sandbox` quita también el sandbox: solo si el PC ya está aislado.
 - Modelo: `-m`. Otros: `--skip-git-repo-check`, `--ephemeral` (no guarda sesión), `-o FICHERO` (último mensaje), `--output-schema`, `--strict-config`, `--ignore-user-config`, `--add-dir`.
-- Salida `--json`: una línea JSON por evento (`thread.started` con `thread_id`, `item.completed` con `agent_message`, `turn.completed` con `usage`, `error`/`turn.failed`). Ejemplos en `tests/fixtures/` (escritos a mano; ver el README de esa carpeta).
+- Salida `--json`: una línea JSON por evento (`thread.started` con `thread_id`, `item.completed` con `agent_message`, `turn.completed` con `usage`, `error`/`turn.failed`). Ejemplos reales en `tests/fixtures/` (salvo el de límite; ver su README).
 - Aviso de límite: el texto del binario es «You've hit your usage limit…» (varias variantes: Plus, Pro, admin). Puede incluir la hora de renovación.
 
 **Que lea CLAUDE.md:** Codex lee `AGENTS.md` (y `AGENTS.override.md`). La opción `project_doc_fallback_filenames` existe en esta versión; en `$CODEX_HOME/config.toml` (por defecto `~/.codex/config.toml`):
@@ -150,3 +152,5 @@ project_doc_fallback_filenames = ["CLAUDE.md"]
 Solo se usa si no hay `AGENTS.md` en esa carpeta. También se puede pasar por tarea con `-c 'project_doc_fallback_filenames=["CLAUDE.md"]'`.
 
 **Aviso:** `CODEX_HOME` no puede estar bajo `/tmp` (Codex no puede crear sus ayudantes y avisa).
+
+**Observado en la prueba real:** `codex -a never exec` seguía avisando de «configured to ask a human for approval» en `resume`; en `resume` usar `-c 'approval_policy="never"'`. Pasar `</dev/null` evita «Reading additional input from stdin». Los límites (5 h / semanal, `used_percent`, `resets_at`) no salen en `--json`: están en el evento `token_count` del fichero de sesión en `~/.codex/sessions/` (`tests/fixtures/codex_rate_limits.json`). Modelos disponibles: `~/.codex/models_cache.json` (`slug`).

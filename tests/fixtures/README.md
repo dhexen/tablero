@@ -1,15 +1,15 @@
 # Fixtures de Codex CLI
 
-Codex 0.177.3 no tenía sesión iniciada al prepararlas (`codex login` lo hace el usuario),
-así que **no son capturas reales**: están escritas según el formato JSONL documentado de
-`codex exec --json` (eventos `thread.started`, `turn.started`, `item.*`, `turn.completed`,
-`error`, `turn.failed`). Hay que validarlas con una salida real en cuanto haya sesión
-(`codex exec --json "di hola" > x.jsonl`) y corregirlas si difieren.
+Codex 0.177.3, plan Plus, 12/12/2026.
 
-- `codex_exec_nueva.jsonl`: sesión nueva. El id está en `thread.started.thread_id`; el mensaje final,
-  en el último `item.completed` con `item.type == "agent_message"` (`item.text`); los tokens,
-  en `turn.completed.usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`).
-- `codex_exec_resume.jsonl`: `codex exec resume <id> "..."`; mismo formato y mismo `thread_id`.
-- `codex_exec_limite.jsonl`: cuota agotada. Llega un `error` y un `turn.failed` con el texto
-  «You've hit your usage limit… try again at <hora>». No hay `turn.completed`.
-  La hora del texto es local y sin fecha; el límite real puede traer otro texto.
+- `codex_exec_nueva.jsonl`: **real**. `codex -a never exec -s read-only --json -c 'project_doc_fallback_filenames=["CLAUDE.md"]' "…"`.
+  El id está en `thread.started.thread_id`; los mensajes son `item.completed` con `item.type == "agent_message"`
+  (`phase`: `commentary` o `final_answer`: el final es el de `final_answer`); los tokens, en `turn.completed.usage`
+  (`input_tokens` incluye `cached_input_tokens`; no trae coste en dinero ni modelo).
+- `codex_exec_resume.jsonl`: **real**. `codex exec resume --json -c 'approval_policy="never"' -c 'sandbox_mode="read-only"' <id> "…"`; mismo `thread_id`.
+- `codex_rate_limits.json`: **real**, sacado de un evento `token_count` del fichero de sesión
+  (`~/.codex/sessions/AAAA/MM/DD/rollout-…-<id>.jsonl`, `payload.rate_limits`). `--json` NO emite los límites: hay que leerlos de ahí.
+  `primary` = ventana de 5 h (`window_minutes: 300`), `secondary` = semanal (10080); `used_percent` y `resets_at` (epoch s);
+  `rate_limit_reached_type` es null mientras hay cuota.
+- `codex_exec_limite.jsonl`: **NO real** (no se puede provocar la cuota agotada). Escrito según el texto «You've hit your usage limit…»
+  que hay en el binario: un `error` y un `turn.failed`, sin `turn.completed`. La hora «try again at …» es inventada; revisar con un caso real.
