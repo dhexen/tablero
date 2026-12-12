@@ -167,7 +167,7 @@ tasks:
   - id: T-035
     title: "Consumo de OpenAI"
     description: "Tenemos el consumo semanal y diario de claude, estaría bien poner también lo mismo para OpenAI"
-    status: revision
+    status: hecho
     agent: hecho
     created: 2026-12-12
     updated: 2026-12-12
@@ -176,8 +176,6 @@ tasks:
     agent_cost: 1.3598
     agent_tokens: 1702463
     agent_subtasks: "true"
-    agent_branch: agente/t-035-consumo-de-openai
-    agent_session: "7a7e4795-421c-447b-b7c8-5b20c886c194"
     pr: "https://github.com/dhexen/tablero/pull/30"
     agent_engine: claude
     subtasks:
