@@ -150,7 +150,7 @@ tasks:
         notes: "En run_claude (agente/agente.py) reconocer cuándo se ha llegado al límite (rate_limit_event con estado rechazado o texto «hit your limit») y devolver limited=True y resets_at. Quien lo recibe deja la tarea en cola (no en agent: error), con una nota de hasta cuándo espera, y no la relanza antes de resets_at. Prueba en tests/ con el Claude simulado que devuelva el límite."
         result: "`run_claude` ya detecta cuándo se acaba la cuota de Claude, y la tarea espera en la cola hasta la renovación en vez de pasar a `agent: error`. Pasan las 27 pruebas de `tests/` y pyflakes no avisa de nada. No he ejecutado `npm test`, porque no he tocado `index.html`. - Detección: `limit_info` en `age"
       - title: "Añadir run_codex"
-        status: pendiente
+        status: en_curso
         notes: "Escribir run_codex(cfg, d, prompt, session, model, plan) con el mismo resultado que run_claude (ok, text, session, cost, tokens, limits, limited, resets_at) usando `codex exec --json` / `codex exec resume`, con sandbox read-only en modo plan y sin pedir permisos al trabajar. Config nueva en DEFAULTS y config.ejemplo.json: \"codex\": \"codex\", \"codex_args\", y equivalencia de modelos en models.codex. Pruebas con un codex simulado a partir de la salida guardada en la subtarea 1."
       - title: "Elegir herramienta y hacer el relevo"
         status: pendiente
