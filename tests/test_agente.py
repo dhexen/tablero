@@ -5,6 +5,7 @@
 import datetime
 import importlib.util
 import json
+import types
 import os
 import subprocess
 import tempfile
@@ -591,6 +592,30 @@ class Agente(unittest.TestCase):
         self.assertIsNone(m.codex_usage(cfg))
         rollout("rollout-vacio.jsonl", [], 5000)
         self.assertIsNone(m.codex_usage(cfg))
+
+    def test_publish_live_mete_openai_en_uso_json(self):
+        spec = importlib.util.spec_from_file_location("agente_real", AGENTE)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        blobs = []
+
+        def run(args, **k):
+            if "hash-object" in args:
+                blobs.append(json.loads(k["input"]))
+            return types.SimpleNamespace(stdout="x\n", returncode=0)
+        m.run, m.log = run, lambda s: None
+        cfg = {**self.cfg, "usage_repo": "x/tablero"}
+        w = {"utilization": 0.5, "resetsAt": 111}
+        m.publish_openai_usage(cfg, {"five_hour": w, "plan": "plus", "updated": "hoy"})
+        uso = [b for b in blobs if "openai" in b]
+        self.assertEqual(len(uso), 1)
+        self.assertEqual(uso[0]["openai"]["five_hour"], w)
+        self.assertNotIn("five_hour", uso[0])   # las claves de Claude no cambian
+        blobs.clear()
+        m.publish_usage(cfg, {"five_hour": {"utilization": 0.1, "resetsAt": 2}})
+        uso = [b for b in blobs if "five_hour" in b][0]
+        self.assertEqual(uso["five_hour"]["utilization"], 0.1)
+        self.assertEqual(uso["openai"]["plan"], "plus")
 
     def test_uso_de_claude_y_codex_por_separado(self):
         m, cfg, b = self._codex("codex_exec_nueva.jsonl")

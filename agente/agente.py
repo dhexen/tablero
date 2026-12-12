@@ -1051,11 +1051,15 @@ def publish_live(cfg, force=False):
         for d in tareas:
             if d.get("sesion"):
                 d["conversacion"] = conv_file(d["repo"], d["id"])
-        if LIVE["limits"] or LIVE.get("limits_codex"):
-            # Claude en las claves de siempre (index.html antiguo); Codex aparte en «codex»
-            uso = {"updated": LIVE.get("limits_at") or LIVE["limits_codex_at"], **(LIVE["limits"] or {})}
+        if LIVE["limits"] or LIVE.get("limits_codex") or LIVE.get("openai"):
+            # Claude en las claves de siempre (index.html antiguo); Codex aparte en «codex»; la suscripción de
+            # OpenAI (T-035) en «openai»
+            uso = {"updated": LIVE.get("limits_at") or LIVE.get("limits_codex_at") or LIVE["openai"].get("updated"),
+                   **(LIVE["limits"] or {})}
             if LIVE.get("limits_codex"):
                 uso["codex"] = {"updated": LIVE["limits_codex_at"], **LIVE["limits_codex"]}
+            if LIVE.get("openai"):
+                uso["openai"] = LIVE["openai"]
             files["uso.json"] = uso
         LIVE["dirty"], LIVE["pushed"] = False, time.time()
     for d in tareas:
@@ -1537,6 +1541,36 @@ def refresh_usage(cfg):
     r = run_claude(cfg, d, "Responde solo: ok", model="haiku")
     if not r.get("limits"):
         log("No he podido leer el uso de Claude: " + r["text"][:300])
+
+
+def publish_openai_usage(cfg, limits):
+    """Guarda el uso de la suscripción de OpenAI (Codex) y lo publica en uso.json bajo «openai»."""
+    if not usage_repo(cfg) or not limits:
+        return
+    with LIVE["lock"]:
+        LIVE["openai"] = limits
+    publish_live(cfg, force=True)
+
+
+def refresh_codex_usage(cfg):
+    """Sin tareas, una consulta mínima a Codex para que el tablero tenga el uso de OpenAI al día (el dato sale del
+    fichero de sesión que deja, o de --json si lo trae). Si falla, solo se anota en el log."""
+    USAGE_STATE["codex"] = time.time()   # aunque falle, no reintento hasta la próxima vuelta
+    c = cfg.get("codex")
+    if not c or not shutil.which(c):
+        return
+    d = os.path.join(cfg["workdir"], "uso")
+    os.makedirs(d, exist_ok=True)
+    try:
+        run([c, "exec", "--skip-git-repo-check", "-s", "read-only", "-C", d, "Responde solo: ok"],
+            timeout=120, check=False)
+    except (subprocess.SubprocessError, OSError) as e:
+        log(f"No he podido consultar el uso de Codex: {e}")
+    limits = codex_usage(cfg)
+    if limits:
+        publish_openai_usage(cfg, limits)
+    else:
+        log("No he podido leer el uso de Codex.")
 
 
 def new_usage():
@@ -2785,6 +2819,10 @@ def main():
         return
     VERSION["commit"] = git(HERE, "log", "-1", "--format=%H", "--", ".", check=False).stdout.strip() or None
     threading.Thread(target=live_publisher, args=(cfg,), daemon=True).start()
+    try:   # el uso de OpenAI que ya haya en el PC, sin lanzar nada
+        LIVE["openai"] = codex_usage(cfg)
+    except Exception as e:
+        log(f"No he podido leer el uso de Codex: {e}")
     publish_live(cfg, force=True)   # al arrancar no hay nada en marcha: que el tablero no muestre tareas fantasma
     archived_on = ""                # día en que se archivaron las tareas hechas por última vez
     last_update, running = 0, {}    # running: repo -> hilo con su tarea
@@ -2829,6 +2867,11 @@ def main():
                 refresh_usage(cfg)
             except Exception as e:
                 log(f"No he podido consultar el uso de Claude: {e}")
+        if not running and mins and time.time() - USAGE_STATE.get("codex", 0.0) > mins * 60:
+            try:
+                refresh_codex_usage(cfg)
+            except Exception as e:
+                log(f"No he podido consultar el uso de Codex: {e}")
         time.sleep(int(cfg["interval_seconds"]))
 
 
