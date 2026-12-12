@@ -129,8 +129,8 @@ tasks:
   - id: T-034
     title: "Uso de codex"
     description: "Estoy pensando en hacer una suscripcion a openAI también para usar su codex code ya que la suscripción de claude se queda pequeña y me parece muy caro pagar el siguiente de 100€.\n\nMi pregunta es, podrían convivir los dos modelos y cuando se acabe la cuota de uno ya sea por las 5h o la semanal, usar el otro modelo?\n\nComo funcionaria?"
-    status: revision
-    agent: hecho
+    status: en_curso
+    agent: cola
     created: 2026-12-12
     updated: 2026-12-12
     agent_model: sonnet
@@ -141,6 +141,7 @@ tasks:
     agent_branch: agente/t-034-uso-de-codex
     pr: "https://github.com/dhexen/tablero/pull/29"
     agent_session: "40f371d2-75cc-4229-8690-1917f4ffc4cc"
+    agent_request: "aqui estan las equivalencias entre los dos modelos:\nGPT-6.2 Sol (razonamiento alto)\tClaude Opus 5.5\tAvanzada\nGPT-6.2 Sol\tClaude Sonnet 5.5\tGeneralista potente\nGPT-6.1 Terra\tClaude Sonnet 5.5 / Haiku 5.5\tIntermedia\nGPT-6 Luna\tClaude Haiku 5.5\tRápida y económica\n\nMe preocupa si hay cambios en los modelos tanto de openAI como de claude. Como se detectan modelos nuevos? Como se usarían?"
     subtasks:
       - title: "Instalar y estudiar Codex CLI"
         status: hecho
