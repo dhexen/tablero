@@ -54,10 +54,12 @@ DEFAULTS = {
     # {"rpg-books": "~/Documentos/proyecto/rol/rpg-books"} crea ese enlace junto a las copias del agente.
     "links": {},
     # Modelo con el que trabaja Claude (como el de una sesión de VS Code; dentro, Claude delega en subagentes más
-    # baratos cuando le conviene). Manda el campo `model` de la tarea (puesto desde el tablero); si no hay, el `model`
-    # del .claude/settings.json del proyecto; y si tampoco, este. Con «opusplan», Opus prepara
-    # el plan (tareas en pendiente) y Sonnet lo ejecuta.
-    "models": {"default": "opusplan", "allowed": ["haiku", "sonnet", "opus", "opusplan"], "review": "sonnet"},
+    # baratos cuando le conviene). El campo `model` de la tarea (puesto desde el tablero) manda siempre. Si no hay:
+    # los planes van con `plan` (con «opusplan», Opus), cada subtarea de un plan aprobado con `work`, y el resto con el
+    # `model` del .claude/settings.json del proyecto o, si no tiene, con `default`.
+    "models": {"default": "opusplan", "plan": "opusplan", "work": "sonnet",
+               "allowed": ["haiku", "sonnet", "opus", "opusplan"], "review": "sonnet"},
+    "max_subtasks": 10,          # un plan con más subtareas que estas no se divide
     # Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente). No hay lista de órdenes bloqueadas:
     # Claude puede hacer lo mismo que en VS Code. "claude_github": true le da además tus credenciales de GitHub.
     "claude_github": False,
@@ -99,9 +101,7 @@ def load_config():
     except FileNotFoundError:
         sys.exit(f"No existe {CONFIG_PATH}. Ejecuta install.sh o copia config.ejemplo.json ahí.")
     cfg["workdir"] = os.path.expanduser(cfg["workdir"])
-    mine = dict(cfg.get("models") or {})
-    mine.pop("plan", None)   # ya no hay fase de análisis
-    cfg["models"] = {**DEFAULTS["models"], **mine}
+    cfg["models"] = {**DEFAULTS["models"], **(cfg.get("models") or {})}
     cfg["repos"] = list(cfg["repos"])
     for r in load_discovered():
         if r not in cfg["repos"] and r not in (cfg.get("ignore_repos") or []):
@@ -527,7 +527,28 @@ el visto bueno. Si hay que cambiar otro repo con copia en ../<dueño>__<repo>, h
 rama que también se llame {branch}.)"""
 
 PLAN = """ Por ahora quiero solo el plan: estás en modo plan, no cambies nada. Analiza la petición como se haga en este proyecto y
-acaba con el plan entero escrito en tu mensaje, no en un fichero. Cuando lo apruebe, te diré que sigas.)"""
+acaba con el plan entero escrito en tu mensaje, no en un fichero. Cuando lo apruebe, te diré que sigas.
+
+Si el trabajo se puede partir en varios pasos que se puedan hacer y comprobar por separado, termina el mensaje con las
+subtareas (de 2 a 6) en un bloque como este, una por línea:
+
+```subtareas
+- Título corto | qué hacer y cómo comprobarlo
+```
+
+Cada una la hará otro Claude en una conversación nueva, que solo verá la tarea, esta lista y los commits anteriores: pon
+en cada línea lo que necesite saber. Si es un cambio pequeño, no pongas el bloque.)"""
+
+STEP = """
+
+Esta tarea tiene un plan aprobado, dividido en subtareas. Haz SOLO la subtarea {n} de {total}: «{title}».{detail}
+Las anteriores ya están hechas y guardadas en la rama (míralas con `git log --stat origin/{base}..HEAD` si lo necesitas).
+No adelantes las siguientes.{plan}{said}
+
+Antes de acabar, comprueba tu cambio como diga el CLAUDE.md del proyecto y haz un commit (título «{tid} ({n}/{total}):
+…», salvo que el proyecto pida otro formato). Cuando la subtarea esté acabada y comprobada, termina tu mensaje con una
+línea que diga exactamente {done}. Si no puedes acabarla o tienes que preguntarme algo, no la pongas."""
+STEP_DONE = "SUBTAREA HECHA"
 
 GO = "Adelante: ya puedes hacer cambios."
 CONTINUE = "Sigue donde lo dejaste."
@@ -642,7 +663,7 @@ def current_block(d, default, tid):
 # Campos de la tarea que son del tablero y del agente, no de la petición: Claude no los ve (como en VS Code, donde
 # solo le llega lo que pides). Los informes anteriores (agent_notes) ya están en su conversación si la retoma.
 INTERNAL_FIELDS = ("agent", "agent_notes", "agent_session", "agent_branch", "agent_cost", "agent_tokens", "agent_model",
-                   "agent_stop", "agent_request", "pr", "pr_otros", "model", "review", "updated", "status")
+                   "agent_subtasks", "agent_stop", "agent_request", "pr", "pr_otros", "model", "review", "updated", "status")
 
 
 def for_claude(block):
@@ -1773,20 +1794,162 @@ def stage_attachments(d, default, tid, block):
             "ábrelos con Read y no los añadas a los commits:\n" + "\n".join(f"- {g}" for g in got))
 
 
+# ---------------------------------------------------------------------------
+# Subtareas: el plan las propone, el usuario las aprueba en la ficha y se hacen de una en una.
+# `agent_subtasks: true` distingue estas de las que se escriben a mano, que el agente no ejecuta.
+# ---------------------------------------------------------------------------
+PLAN_BLOCK = re.compile(r"^```subtareas[ \t]*\n(.*?)^```[ \t]*$", re.M | re.S)
+
+
+def parse_plan_steps(text, limit):
+    """Subtareas del último bloque ```subtareas del plan, o None si no hay o no se entiende entero."""
+    blocks = PLAN_BLOCK.findall(text.replace("\r\n", "\n"))
+    if not blocks:
+        return None
+    steps = []
+    for line in blocks[-1].split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        if not line.startswith("- "):
+            return None
+        title, _, detail = line[2:].partition("|")
+        if not title.strip():
+            return None
+        step = {"title": title.strip()[:150], "status": "pendiente"}
+        if detail.strip():
+            step["notes"] = detail.strip()[:1000]
+        steps.append(step)
+    return steps if 0 < len(steps) <= limit else None
+
+
+def is_true(value):
+    return str(value or "").strip().lower() in ("true", "yes", "si", "sí", "1")
+
+
+def pending_step(text, tid):
+    """(posición, subtareas) de la primera sin hacer de una tarea con plan por subtareas, o (None, [])."""
+    lines, blk = task_in(text, tid)
+    if not is_true(get_field(lines, blk, "agent_subtasks")):
+        return None, []
+    items = parse_subtasks(lines, blk) or []
+    at = next((i for i, x in enumerate(items) if (x.get("status") or "").lower() != "hecho"), None)
+    return (at, items) if at is not None else (None, [])
+
+
+def mark_step(text, tid, title, **fields):
+    """La lista de subtareas con la de ese título (la primera sin hacer) cambiada."""
+    lines, blk = task_in(text, tid)
+    items = parse_subtasks(lines, blk)
+    if items is None:
+        raise RuntimeError(f"No sé reescribir las subtareas de {tid} sin estropearlas.")
+    for x in items:
+        if x.get("title") == title and (x.get("status") or "").lower() != "hecho":
+            x.update(fields)
+            break
+    return items
+
+
+def step_prompt(text, tid, base, at, items):
+    """Lo que necesita saber la conversación nueva de una subtarea, además de la tarea y las reglas."""
+    lines, blk = task_in(text, tid)
+    entries = [e.split(STEPS_SEP)[0].strip() for e in (get_field(lines, blk, "agent_notes") or "").split(HISTORY_SEP)]
+    plans = [e.partition("\n")[2].strip() for e in entries if "· Plan de trabajo." in e.partition("\n")[0]]
+    plan = PLAN_BLOCK.sub("", plans[-1]).strip() if plans else ""
+    said = [e.partition("\n")[2].strip() for e in entries if e.startswith("Tú · ")]
+    plan = (f"\n\nEl plan que aprobé (si no coincide con la lista de subtareas, manda la lista):\n\n{plan[:4000]}"
+            if plan else "")
+    said = "\n\nLo que te he ido contestando en esta tarea:\n- " + "\n- ".join(said)[-2000:] if said else ""
+    item = items[at]
+    detail = f"\n{item['notes']}" if item.get("notes") else ""
+    return STEP.format(n=at + 1, total=len(items), title=item["title"], detail=detail, base=base, tid=tid, plan=plan,
+                       said=said, done=STEP_DONE)
+
+
+def step_done(text):
+    """(¿termina con la marca de subtarea hecha?, el informe sin ella)."""
+    lines = text.rstrip().split("\n")
+    if lines and lines[-1].strip(" *`._").upper() == STEP_DONE:
+        return True, "\n".join(lines[:-1]).rstrip() or "Hecha."
+    return False, text
+
+
+def finish_step(cfg, repo, d, default, base, branch, tid, title, ok, report, use, model, session, at, items,
+                worktrees, parent_report):
+    """Al acabar un turno de una subtarea: si está hecha y quedan más, se guarda y la tarea vuelve a la cola; si no,
+    la tarea acaba como cualquier otra (pull request y «revisión»)."""
+    done, report = step_done(report)
+    total, name = len(items), items[at]["title"]
+    head = f"Subtarea {at + 1}/{total} «{name}»"
+    if not (ok and done):
+        finish(cfg, repo, d, default, base, branch, tid, title, ok,
+               f"Parada en la {head[0].lower()}{head[1:]}: quedan {total - at} sin terminar.\n\n{report}" + parent_report,
+               use, model, session, worktrees=worktrees)
+        return
+    extra = "".join("\n\n" + x for x in gather_worktrees(d, tid, worktrees or {}))
+    if save_branch(d, base, tid, "cambios sin commit", branch) and own_commits(d, base, branch):
+        git(d, "push", "-q", "-u", "origin", branch)
+    result = " ".join(report.replace("**", "").split())[:300]
+    stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
+    entry = f"{stamp} · {head} hecha.\n\n{report}{extra}{parent_report}"[:REPORT_MAX] + steps_block()
+    state = {}
+
+    def changes(text):
+        lines, blk = task_in(text, tid)
+        stop = is_true(get_field(lines, blk, "agent_stop"))
+        moved = (get_field(lines, blk, "status") or "").lower() != "en_curso"
+        state.update(stop=stop, go=at + 1 < total and not stop and not moved)
+        ch = {"subtasks": mark_step(text, tid, name, status="hecho", result=result)}
+        if state["go"]:   # la siguiente, en una conversación nueva
+            ch.update(agent="cola", agent_session=None, agent_branch=branch, agent_model=model, agent_request=None,
+                      agent_notes=with_history(text, tid, entry), updated=today(), **usage_fields(text, tid, use))
+        return ch
+    commit_board(d, default, tid, changes, f"Agente: {tid} subtarea {at + 1}/{total} hecha")
+    if state["go"]:
+        return
+    left = total - at - 1
+    if left:
+        report = (f"{head} hecha. {'La has parado' if state['stop'] else 'La has movido'}: quedan {left} sin hacer."
+                  f"\n\n{report}")
+    else:
+        lines, blk = task_in(read_board(d, default) or "", tid)
+        summary = "\n".join(f"- {x['title']}" for x in parse_subtasks(lines, blk) or [])
+        report = f"Hechas las {total} subtareas:\n{summary}\n\n{report}"
+    # `begin` = de dónde sale la rama: la revisión, si se ha pedido, mira el trabajo de todas las subtareas.
+    begin = None if left else git(d, "merge-base", "HEAD", f"origin/{base}").stdout.strip()
+    finish(cfg, repo, d, default, base, branch, tid, title, True, report + parent_report, use, model, session,
+           worktrees=worktrees, begin=begin)
+
+
 def finish_plan(cfg, repo, d, default, tid, title, ok, report, use, model, session):
     """El plan se queda en la ficha y la tarea sigue en pendiente hasta que se pase a «En curso»."""
     summary = usage_summary(use, model)
     stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
     full = report + (f"\n\n{summary}" if summary else "")
-    notes = f"{stamp} · {'Plan de trabajo.' if ok else 'No he podido preparar el plan.'}\n\n{full}"[:REPORT_MAX] + steps_block()
+    proposed = parse_plan_steps(report, int(cfg.get("max_subtasks") or 0)) if ok else None
+    heading = f"{stamp} · {'Plan de trabajo.' if ok else 'No he podido preparar el plan.'}"
+    steps = steps_block()
 
     def changes(text):
-        status = (get_field(*task_in(text, tid), "status") or "").lower()
+        lines, blk = task_in(text, tid)
+        status = (get_field(lines, blk, "status") or "").lower()
         # Si mientras tanto la has pasado a «En curso», sigue sola; si la has cerrado, no queda nada por hacer.
         agent = "error" if not ok else {"pendiente": "plan", "en_curso": "cola"}.get(status)
+        old, ours = parse_subtasks(lines, blk), is_true(get_field(lines, blk, "agent_subtasks"))
+        # Solo se escriben donde no haya otras: nunca encima de las tuyas ni de unas ya empezadas.
+        free = old == [] or (ours and old is not None and all((x.get("status") or "") == "pendiente" for x in old))
+        extra, warning = {}, ""
+        if ok and free and proposed:
+            extra = {"subtasks": proposed, "agent_subtasks": "true"}
+        elif ok and free and ours:   # el plan nuevo ya no se divide
+            extra = {"subtasks": [], "agent_subtasks": None}
+        if ok and "subtasks" not in extra and PLAN_BLOCK.search(report):
+            warning = ("\n\n⚠ No he apuntado las subtareas del plan: "
+                       + ("la tarea ya tiene subtareas." if not free else "no he entendido la lista."))
+        notes = f"{heading}\n\n{full}{warning}"[:REPORT_MAX] + steps
         return {"agent": agent, "agent_session": session, "agent_model": model, "agent_request": None,
                 "agent_stop": None, "agent_notes": with_history(text, tid, notes), "updated": today(),
-                **usage_fields(text, tid, use)}
+                **usage_fields(text, tid, use), **extra}
     commit_board(d, default, tid, changes, f"Agente: plan de {tid}")
     notify(cfg, f"{tid} · {'plan listo' if ok else 'no he podido preparar el plan'}",
            f"{repo.split('/')[1]}: {title}\n\n{first_lines(report)}", kind="ok" if ok else "error", task=(repo, tid))
@@ -1813,8 +1976,8 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
     CURRENT.steps = []
     live_start(repo, tid, title, phase)
     publish_live(cfg, force=True)
-    if not plan:   # al preparar el plan basta con el aviso de que está listo
-        notify(cfg, f"{tid} · el PC {'sigue con la tarea' if session else 'ha empezado'}",
+    def announce(resumed):
+        notify(cfg, f"{tid} · el PC {'sigue con la tarea' if resumed else 'ha empezado'}",
                f"{repo.split('/')[1]}: {title}" + (f"\n\n«{request[:300]}»" if request else ""), kind="inicio", task=(repo, tid))
     use = new_usage()
     branch = begin = None
@@ -1830,6 +1993,24 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                 notify(cfg, f"{tid} · fusionada y hecha", f"{repo.split('/')[1]}: {title}", task=(repo, tid))
                 return
             request = MERGE.format(why=why, base=base) + (f"\n\n{request}" if request else "")
+        at, items, resume = None, [], False
+        if not plan and not merge:
+            at, items = pending_step(read_board(d, default) or "", tid)
+        if at is not None:
+            # Cada subtarea empieza en una conversación nueva; solo se sigue la suya si se quedó a medias.
+            resume = bool(session) and items[at].get("status") == "en_curso"
+            if not resume:
+                session = None
+            name = items[at]["title"]
+            commit_board(d, default, tid,
+                         lambda text: {"subtasks": mark_step(text, tid, name, status="en_curso"), "agent_session": session},
+                         f"Agente: {tid} subtarea {at + 1}/{len(items)}")
+            live_set(repo, tid, fase=f"subtarea {at + 1}/{len(items)}")
+        if not plan:   # al preparar el plan basta con el aviso de que está listo; entre subtareas tampoco se avisa
+            if at is None:
+                announce(bool(session))
+            elif request or (at == 0 and not resume):
+                announce(at > 0 or resume)
         try:
             ensure_harness(cfg, d, default)
         except Exception as e:
@@ -1864,7 +2045,13 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         if branch and branch == work_branch:
             whole += PRIOR_WORK.format(branch=branch, base=base)
         whole += (f"\n\n{request}" if request else "") + attach + rules   # para una conversación nueva
-        if session:   # la conversación ya sabe de qué va: solo lo que has escrito
+        if at is not None:
+            text = read_board(d, default) or ""
+            whole = (REQUEST.format(tid=tid, block=block) + step_prompt(text, tid, base, at, items)
+                     + (f"\n\n{request}" if request else "") + attach + rules)
+            say = whole if not session else (
+                (request or CONTINUE) + attach + f"\n\n(Al acabar la subtarea, termina con la línea {STEP_DONE}.)")
+        elif session:   # la conversación ya sabe de qué va: solo lo que has escrito
             say = request
             if not plan and not work_branch:   # el «adelante» tras el plan; ahora toca saber en qué rama se trabaja
                 say = GO + (f"\n\n{request}" if request else "") + attach + rules
@@ -1874,8 +2061,14 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                 say = (request or CONTINUE) + attach
         else:
             say = whole
-        model = (pick_model(cfg, fields.get("model")) or (pick_model(cfg, fields.get("agent_model")) if session else None)
-                 or pick_model(cfg, project_model(d, base), cfg["models"]["default"]))
+        inherited = pick_model(cfg, fields.get("agent_model")) if session else None
+        if plan:
+            chosen = pick_model(cfg, cfg["models"]["plan"], cfg["models"]["default"])
+        elif at is not None:   # ni el modelo del plan ni el del proyecto: que no se cuele Opus
+            chosen = inherited or pick_model(cfg, cfg["models"]["work"])
+        else:
+            chosen = inherited or pick_model(cfg, project_model(d, base), cfg["models"]["default"])
+        model = pick_model(cfg, fields.get("model")) or chosen
         r = run_claude(cfg, d, say, session=session, model=model, plan=plan)
         if not r["ok"] and session and (r.get("lost_session") or "no conversation found" in r["text"].lower()):
             add_usage(use, r)
@@ -1888,6 +2081,9 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         report = r["text"] or "Claude terminó sin decir nada."
         if plan:
             finish_plan(cfg, repo, d, default, tid, title, r["ok"], report, use, model, session)
+        elif at is not None:
+            finish_step(cfg, repo, d, default, base, branch, tid, title, r["ok"], report, use, model, session, at, items,
+                        worktrees, parent_report)
         else:
             finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report + parent_report, use, model, session,
                    merge=merge, worktrees=worktrees, begin=begin)
@@ -1952,7 +2148,7 @@ def scan(cfg, wanted, skip=()):
                     block = "\n".join(l[b["F"] - 2:] for l in lines[b["start"]:b["end"]])
                     fields = {k: get_field(lines, b, k)
                               for k in ("agent_session", "agent_branch", "agent_model", "model", "agent_request", "pr", "pr_otros", "status",
-                                        "agent_merge")}
+                                        "agent_merge", "agent_subtasks")}
                     hit = repo, d, default, b["id"], block, get_field(lines, b, "title") or b["id"], fields
                     if (fields["status"] or "").lower() != "pendiente":
                         return hit

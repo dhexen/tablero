@@ -151,6 +151,43 @@ test("contestar al plan la deja en pendiente; «Adelante» la pasa a en curso", 
   await until(() => status("T-002") === "en_curso", "en curso"); assert.equal(field("T-002", "agent"), "cola");
   assert.deepEqual(errors, []);
 });
+const PLANNED = BOARD.replace('title: "Sin empezar"', 'title: "Sin empezar"\n    agent: plan\n    agent_session: s-1\n    agent_subtasks: "true"')
+  .replace("  - id: T-003", '    subtasks:\n      - title: "Uno"\n        status: pendiente\n        notes: "crear uno"\n      - title: "Dos"\n        status: pendiente\n  - id: T-003');
+const titles = () => [...G.board.matchAll(/^      - title: (.*)$/gm)].map((m) => m[1].replace(/"/g, ""));
+
+test("las subtareas del plan se pueden cambiar antes de «Adelante»", async () => {
+  await load(PLANNED); await open("T-002");
+  assert.equal(await page.evaluate(() => document.getElementById("steps").value), "Uno | crear uno\nDos");
+  await page.evaluate(() => { document.getElementById("steps").value = "Uno | crear uno y probarlo\n- Tres"; });
+  await press("Adelante, hazlo");
+  await until(() => status("T-002") === "en_curso", "en curso");
+  assert.deepEqual(titles(), ["Uno", "Tres"]); assert.match(G.board, /notes: "crear uno y probarlo"/); assert.equal(field("T-002", "agent"), "cola");
+  assert.deepEqual(errors, []);
+});
+
+test("sin tocarlas se quedan igual, y borrarlas todas la hace de una vez", async () => {
+  await load(PLANNED); await open("T-002"); await press("Adelante, hazlo");
+  await until(() => status("T-002") === "en_curso", "en curso"); assert.deepEqual(titles(), ["Uno", "Dos"]);
+  await load(PLANNED); await open("T-002");
+  await page.evaluate(() => { document.getElementById("steps").value = ""; });
+  await press("Adelante, hazlo");
+  await until(() => status("T-002") === "en_curso", "en curso");
+  assert.deepEqual(titles(), []); assert.equal(field("T-002", "agent_subtasks"), undefined);
+});
+
+test("«Empezar de cero» deja las subtareas sin hacer", async () => {
+  await load(PLANNED.replace("agent: plan", "agent: error").replace('status: pendiente\n        notes', 'status: hecho\n        result: "ya"\n        notes'));
+  await open("T-002"); await press("Empezar de cero");
+  await until(() => field("T-002", "agent") === "cola", "en cola");
+  assert.doesNotMatch(G.board, /status: hecho|result:/);
+});
+
+test("si se corta a mitad de una subtarea se puede reintentar aunque no haya conversación", async () => {
+  await load(PLANNED.replace("agent: plan\n    agent_session: s-1", "agent: error").replace('agent_subtasks: "true"\n    status: pendiente', 'agent_subtasks: "true"\n    status: revision'));
+  await open("T-002"); await press("Reintentar donde se quedó");
+  await until(() => field("T-002", "agent") === "cola", "en cola"); assert.equal(status("T-002"), "en_curso");
+});
+
 test("devolver a En curso algo en revisión pide qué cambiar", async () => {
   await move("T-001", "en_curso");
   assert.equal(status("T-001"), "revision");

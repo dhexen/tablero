@@ -32,7 +32,8 @@ Si falta alguna, el agente no falla: empieza una conversación nueva con la peti
 
 ## Modelos
 
-- Claude trabaja con el `model` del `.claude/settings.json` del proyecto (rama base) o, si no tiene, con `models.default` (`opusplan`: Opus prepara el plan y Sonnet lo hace). Si una tarea se lanza sin plan, la hace Sonnet.
+- Los planes van con `models.plan` (`opusplan`: Opus) y cada subtarea de un plan aprobado con `models.work` (`sonnet`). Lo demás, con el `model` del `.claude/settings.json` del proyecto (rama base) o, si no tiene, con `models.default`.
+- **Subtareas.** Si el plan se puede partir, aparecen en la ficha: corrígelas y pulsa «Adelante». El PC las hace de una en una, cada una en una conversación nueva y con su commit; si una pregunta o falla, se para ahí y sigue al contestar. Con más de `max_subtasks` (10) no se divide.
 - Si en la ficha eliges un modelo a mano (campo `model`), ese la hace. El usado queda en `agent_model`.
 
 ## Día a día
