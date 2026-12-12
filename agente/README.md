@@ -121,3 +121,32 @@ Comprobado, Decisiones, Próximos pasos, Qué revisar…). Dentro entiende Markd
 Nunca se inserta HTML del informe (todo se construye con nodos de texto). Si pides mockups, el agente te da
 directamente la URL de vista previa de la rama (htmlpreview.github.io) para abrirla antes de fusionar.
 Los informes pueden llegar a 16.000 caracteres, el «Paso a paso» a 12.000 (cada frase hasta 700) y la charla a 60.000.
+
+## Codex CLI (T-034, en preparación)
+
+Instalado en el mini PC con `npm i -g @openai/codex` (versión probada: `codex-cli 0.177.3`; comprobar con `codex --version`).
+Todavía no lo usa `agente.py`.
+
+**Iniciar sesión (lo hace el usuario, una vez, en el mini PC):** `codex login --device-auth`
+y seguir el enlace y el código desde cualquier otro dispositivo. Comprobar con `codex login status`.
+Sin sesión, `codex exec` falla con «Not logged in». Alternativas: `codex login --with-api-key` (facturación por API, no la suscripción) o la variable `CODEX_API_KEY`.
+
+**Opciones de `codex exec` en esta versión** (comprobadas con `--help`):
+
+- Sesión nueva: `codex exec --json [-m MODELO] [-s SANDBOX] [-C DIR] "PROMPT"` (el prompt también puede ir por stdin, con `-`).
+- Seguir una sesión: `codex exec resume [--json] [-m MODELO] SESION_ID "PROMPT"` (`--last` para la más reciente). **`resume` no acepta `-s`/`--sandbox`** ni `-C`: usa los de la sesión o los de la config.
+- Sandbox: `-s read-only` (modo plan: no cambia nada), `-s workspace-write` (trabajar) o `-s danger-full-access`.
+- Sin pedir permisos: la opción global `-a never` va **antes** de `exec` (`codex -a never exec …`; `exec` no la tiene propia), o `-c 'approval_policy="never"'` (que sirve también con `resume`). Con `never`, los fallos se devuelven al modelo sin preguntar. `--dangerously-bypass-approvals-and-sandbox` quita también el sandbox: solo si el PC ya está aislado.
+- Modelo: `-m`. Otros: `--skip-git-repo-check`, `--ephemeral` (no guarda sesión), `-o FICHERO` (último mensaje), `--output-schema`, `--strict-config`, `--ignore-user-config`, `--add-dir`.
+- Salida `--json`: una línea JSON por evento (`thread.started` con `thread_id`, `item.completed` con `agent_message`, `turn.completed` con `usage`, `error`/`turn.failed`). Ejemplos en `tests/fixtures/` (escritos a mano; ver el README de esa carpeta).
+- Aviso de límite: el texto del binario es «You've hit your usage limit…» (varias variantes: Plus, Pro, admin). Puede incluir la hora de renovación.
+
+**Que lea CLAUDE.md:** Codex lee `AGENTS.md` (y `AGENTS.override.md`). La opción `project_doc_fallback_filenames` existe en esta versión; en `$CODEX_HOME/config.toml` (por defecto `~/.codex/config.toml`):
+
+```toml
+project_doc_fallback_filenames = ["CLAUDE.md"]
+```
+
+Solo se usa si no hay `AGENTS.md` en esa carpeta. También se puede pasar por tarea con `-c 'project_doc_fallback_filenames=["CLAUDE.md"]'`.
+
+**Aviso:** `CODEX_HOME` no puede estar bajo `/tmp` (Codex no puede crear sus ayudantes y avisa).
