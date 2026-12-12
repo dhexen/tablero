@@ -170,7 +170,7 @@ tasks:
     title: "Consumo de OpenAI"
     description: "Tenemos el consumo semanal y diario de claude, estaría bien poner también lo mismo para OpenAI"
     status: pendiente
-    agent: cola
+    agent: trabajando
     created: 2026-12-12
     updated: 2026-12-12
   - id: T-036
