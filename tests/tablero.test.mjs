@@ -52,6 +52,7 @@ function github(method, path, body) {
   if (path.endsWith("/@ericrisco/rsc/latest")) return ok({ version: G.npm });
   if (path === "/repos/ericrisco/rsc-harness/releases") return ok([{ tag_name: "v4.2.5", body: "* Arregla algo by @x in https://e.com/1" }]);
   if (path === "/repos/prueba/tablero/contents/estado.json") return G.pc ? ok(G.pc) : ok({}, 404);
+  if (path === "/repos/prueba/tablero/contents/uso.json") return G.uso ? ok(G.uso) : ok({}, 404);
   if (path === "/repos/prueba/tablero/commits") return ok([{ sha: "nuevo" }]);
   return ok({}, 404);
 }
@@ -112,6 +113,22 @@ test("dice si el mini PC está encendido y al día", async () => {
   assert.equal(await say("viejo", 1), "Mini PC encendido · actualización en camino");
   assert.equal(await say("viejo", 90), "Mini PC apagado · se actualizará al encenderse");
   assert.equal(await say(undefined, 90), "Mini PC apagado");
+  assert.deepEqual(errors, []);
+});
+test("enseña el uso de Claude y el de Codex por separado", async () => {
+  const w = (u, t) => ({ utilization: u, resetsAt: Math.floor(Date.now() / 1000) + t });
+  const read = async () => {
+    await page.evaluate(async () => { config.repos = ["prueba/demo", "prueba/tablero"]; await loadUsage(); renderUsage(); });
+    return page.evaluate(() => document.getElementById("usage").innerText.replace(/\s+/g, " "));
+  };
+  G.uso = { updated: new Date().toISOString(), five_hour: w(0.25, 3600), seven_day: w(0.5, 86400) };
+  let t = await read();
+  assert.match(t, /Claude/); assert.match(t, /25 %/); assert.doesNotMatch(t, /Codex/);
+  G.uso.codex = { updated: new Date().toISOString(), five_hour: w(0.1, 3600), seven_day: w(0.8, 86400) };
+  t = await read();
+  assert.match(t, /Claude.*25 %.*50 %.*Codex.*10 %.*80 %/);
+  assert.equal(await page.evaluate(() => modelLabel("codex/gpt-5.6-sol")), "Codex · gpt-5.6-sol");
+  G.uso = null;
   assert.deepEqual(errors, []);
 });
 test("crear una tarea la guarda en el repo", async () => {

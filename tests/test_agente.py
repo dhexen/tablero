@@ -2,7 +2,9 @@
 
     python3 -m unittest discover -s tests -p 'test_*.py'
 """
+import datetime
 import importlib.util
+import json
 import os
 import subprocess
 import tempfile
@@ -56,14 +58,15 @@ class Agente(unittest.TestCase):
                     "clone_url": os.path.join(t, "{repo}.git").replace("\\", "/")}
         self.calls, self.notices, self.answers = [], [], []
         a.run_claude = self.claude
+        a.run_codex = lambda *r, **k: self.claude(*r, engine="codex", **k)
         a.notify = lambda cfg, title, *r, **k: self.notices.append(title)
         a.publish_live = lambda *r, **k: None
         a.create_pr = lambda *r: "https://github.com/prueba/demo/pull/1"
         a.open_pr_branch = lambda pr: None
         a.log = lambda m: None
 
-    def claude(self, cfg, d, prompt, session=None, model=None, plan=False):
-        self.calls.append({"prompt": prompt, "session": session, "plan": plan, "model": model, "branch": sh(d, "branch", "--show-current").strip()})
+    def claude(self, cfg, d, prompt, session=None, model=None, plan=False, engine="claude"):
+        self.calls.append({"engine": engine, "prompt": prompt, "session": session, "plan": plan, "model": model, "branch": sh(d, "branch", "--show-current").strip()})
         r = self.answers.pop(0) if self.answers else {}
         if r.get("escribe"):
             with open(os.path.join(d, r["escribe"]), "w") as f:
@@ -71,7 +74,8 @@ class Agente(unittest.TestCase):
         if r.get("durante"):
             r["durante"]()
         return {"ok": r.get("ok", True), "text": r.get("text", "Hecho."), "session": r.get("session", session or "s-1"), "cost": r.get("cost", 0),
-                "tokens": 0, "out": 0, "cache": 0, "limits": None, "lost_session": r.get("lost", False)}
+                "tokens": 0, "out": 0, "cache": 0, "limits": None, "lost_session": r.get("lost", False),
+                **({"limited": True, "resets_at": r.get("resets_at")} if r.get("limited") else {})}
 
     def board(self):
         return sh(self.remote, "show", "main:.board/tasks.yaml")
@@ -359,6 +363,206 @@ class Agente(unittest.TestCase):
         self.turn(ok=False, text="You've hit your limit")
         self.assertEqual((self.field("status"), self.field("agent")), ("revision", "error"))
         self.assertEqual(len(self.calls), 2)
+
+    def test_sin_cuota_la_tarea_espera_en_la_cola(self):
+        future = (datetime.datetime.now().astimezone() + datetime.timedelta(hours=2)).isoformat(timespec="seconds")
+        self.turn(ok=False, limited=True, resets_at=future, text="You've hit your limit", session="s-9")
+        self.assertEqual(self.field("agent"), "cola")
+        self.assertEqual(self.field("agent_wait"), future)
+        self.assertEqual(self.field("agent_session"), "s-9")
+        self.assertIn("límite", self.field("agent_notes"))
+        self.assertIsNone(self.a.scan(self.cfg, "cola"))   # hasta la renovación no se recoge
+        self.assertFalse(os.path.exists(os.environ["TABLERO_AGENTE_SIN_COLA"]))   # y el PC no se apaga
+        past = (datetime.datetime.now().astimezone() - datetime.timedelta(minutes=1)).isoformat(timespec="seconds")
+        self.put(agent_wait=past)
+        self.a.QUOTA.clear()   # (la hora ya pasó)
+        self.turn()
+        self.assertEqual(self.calls[-1]["session"], "s-9")
+        self.assertIsNone(self.field("agent_wait"))
+        self.assertEqual(self.field("agent"), "plan")
+
+    def future(self, hours=2):
+        return (datetime.datetime.now().astimezone() + datetime.timedelta(hours=hours)).isoformat(timespec="seconds")
+
+    def both(self):
+        self.cfg["engines"] = ["claude", "codex"]
+
+    def test_sin_codex_en_engines_solo_espera(self):
+        self.turn(ok=False, limited=True, resets_at=self.future(), text="límite")
+        self.assertEqual([c["engine"] for c in self.calls], ["claude"])
+        self.assertEqual(self.field("agent"), "cola")
+
+    def test_relevo_a_codex_con_traspaso(self):
+        self.both()
+        self.turn(session="s-plan", text="Plan: cambiar la portada.")
+        self.put(status="en_curso", agent="cola")
+        self.answers = [{"ok": False, "limited": True, "resets_at": self.future(), "text": "límite", "session": "s-c"},
+                        {"session": "s-x", "text": "Hecho por Codex.", "escribe": "a.txt"}]
+        hit = self.a.scan(self.cfg, "cola")
+        self.a.process(self.cfg, *hit)
+        self.assertEqual([c["engine"] for c in self.calls[-2:]], ["claude", "codex"])
+        c = self.calls[-1]
+        self.assertIsNone(c["session"])
+        self.assertIn("Traspaso", c["prompt"])
+        self.assertIn("Plan: cambiar la portada.", c["prompt"])
+        self.assertEqual((self.field("agent_engine"), self.field("agent_session")), ("codex", "s-x"))
+        self.assertTrue(self.field("agent_model").startswith("codex"))
+        self.assertIn(self.field("agent"), ("hecho", "cola", "revision"))
+        self.assertEqual(self.field("status"), "revision")
+
+    def test_con_la_cuota_de_claude_gastada_las_demas_tareas_van_a_codex(self):
+        self.both()
+        self.a.QUOTA["claude"] = self.future()
+        self.turn()
+        self.assertEqual([c["engine"] for c in self.calls], ["codex"])
+        self.assertIsNone(self.calls[0]["session"])
+        self.assertEqual(self.field("agent_engine"), "codex")
+
+    def test_la_conversacion_sigue_con_su_herramienta(self):
+        self.both()
+        self.a.QUOTA["claude"] = self.future()
+        self.turn(session="s-cx")
+        self.a.QUOTA.clear()   # Claude vuelve, pero la conversación es de Codex
+        self.put(agent="cola", agent_request="¿y ahora?")
+        c = self.turn()
+        self.assertEqual((c["engine"], c["session"]), ("codex", "s-cx"))
+
+    def test_el_modelo_fijado_no_cambia_de_herramienta(self):
+        self.both()
+        self.put(model="sonnet")
+        until = self.future()
+        self.turn(ok=False, limited=True, resets_at=until, text="límite")
+        self.assertEqual([c["engine"] for c in self.calls], ["claude"])
+        self.assertEqual((self.field("agent"), self.field("agent_wait")), ("cola", until))
+        self.put(model="codex/gpt-x", agent_wait=None)
+        self.a.QUOTA.clear()
+        self.turn()
+        self.assertEqual((self.calls[-1]["engine"], self.calls[-1]["model"]), ("codex", "codex/gpt-x"))
+
+    def test_si_las_dos_se_agotan_espera_a_la_mas_proxima(self):
+        self.both()
+        soon, late = self.future(1), self.future(5)
+        self.answers = [{"ok": False, "limited": True, "resets_at": late, "text": "límite"},
+                        {"ok": False, "limited": True, "resets_at": soon, "text": "límite"}]
+        self.a.process(self.cfg, *self.a.scan(self.cfg, "cola"))
+        self.assertEqual([c["engine"] for c in self.calls], ["claude", "codex"])
+        self.assertEqual((self.field("agent"), self.field("agent_wait")), ("cola", soon))
+        self.assertIn("Claude y Codex", self.field("agent_notes"))
+
+    def test_la_revision_usa_la_herramienta_con_cuota(self):
+        self.both()
+        self.a.QUOTA["claude"] = self.future()
+        r = self.a.run_fresh(self.cfg, self.a.ensure_clone(self.cfg, "prueba/demo"), "revisa", "sonnet")
+        self.assertTrue(r["ok"])
+        self.assertEqual(self.calls[-1]["engine"], "codex")
+
+    def test_reconocer_la_cuota_agotada_de_claude(self):
+        ev = lambda status, at=1893456000: {"type": "rate_limit_event", "rate_limit_info": {"status": status, "resetsAt": at}}
+        lim = self.a.limit_info
+        ok, at = lim([ev("rejected")], {"is_error": True}, "")
+        self.assertTrue(ok)
+        self.assertTrue(at.startswith("2030-01-01"))
+        self.assertEqual(lim([], {"is_error": True}, "You've hit your limit · resets 3pm"), (True, None))
+        self.assertEqual(lim([ev("allowed")], {"is_error": False}, "Hecho."), (False, None))
+        self.assertEqual(lim([ev("rejected"), ev("allowed")], {"is_error": True}, "otro fallo"), (False, None))
+        self.assertEqual(lim([], {"is_error": False}, "Explico qué es «hit your limit» en una API"), (False, None))
+
+    def test_run_claude_devuelve_limited(self):
+        import importlib.util as iu
+        spec = iu.spec_from_file_location("agente2", AGENTE)
+        m = iu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        out = "\n".join(json.dumps(e) for e in [
+            {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1893456000}},
+            {"type": "result", "is_error": True, "result": "You've hit your limit", "session_id": "s-3"}])
+        m.run_until_result = lambda *a, **k: m.ClaudeRun(out, "", 1)
+        m.claude_env = lambda cfg: {}
+        r = m.run_claude({**m.DEFAULTS, "claude": "claude", "workdir": self.t}, self.t, "hola")
+        self.assertTrue(r["limited"])
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["session"], "s-3")
+        self.assertTrue(r["resets_at"].startswith("2030-01-01"))
+
+    def _codex(self, fixture, code=0):
+        """Un `codex` simulado: guarda sus argumentos y escribe la salida real guardada en tests/fixtures."""
+        import stat
+        b = os.path.join(self.t, "bin")
+        os.makedirs(b, exist_ok=True)
+        fx = os.path.join(os.path.dirname(AGENTE), "..", "tests", "fixtures", fixture)
+        exe = os.path.join(b, "codex")
+        with open(exe, "w") as f:
+            f.write(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {b}/args\ncat {fx}\nexit {code}\n")
+        os.chmod(exe, os.stat(exe).st_mode | stat.S_IEXEC)
+        spec = importlib.util.spec_from_file_location("agente3", AGENTE)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        m.claude_env = lambda cfg: {"PATH": os.environ["PATH"]}
+        os.environ["CODEX_HOME"] = os.path.join(self.t, "nada")
+        return m, {**m.DEFAULTS, "codex": exe, "workdir": self.t}, b
+
+    def test_run_codex_sesion_nueva_en_modo_plan(self):
+        m, cfg, b = self._codex("codex_exec_nueva.jsonl")
+        r = m.run_codex(cfg, self.t, "haz el plan", model="sonnet", plan=True)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["session"], "01a26b61-434b-75e3-97c4-06698c953cbd")
+        self.assertTrue(r["text"].rstrip().endswith("SUBTAREA HECHA"))
+        self.assertEqual((r["tokens"], r["out"], r["cache"], r["cost"]), (24097, 98, 21248, 0.0))
+        args = open(os.path.join(b, "args")).read().split("\n")
+        self.assertEqual(args[args.index("-s") + 1], "read-only")
+        self.assertIn('approval_policy="never"', args)
+        self.assertEqual(args[args.index("-m") + 1], "gpt-5.6-terra")
+        self.assertLess(args.index("-s"), args.index("exec") + 4)
+        self.assertEqual(args[-2], "haz el plan")
+
+    def test_run_codex_trabaja_y_sigue_la_sesion(self):
+        m, cfg, b = self._codex("codex_exec_resume.jsonl")
+        r = m.run_codex(cfg, self.t, "sigue", session="01a26b61-434b-75e3-97c4-06698c953cbd")
+        self.assertTrue(r["ok"])
+        args = open(os.path.join(b, "args")).read().split("\n")
+        self.assertEqual(args[args.index("exec") + 1], "resume")
+        self.assertNotIn("-s", args)
+        self.assertIn('sandbox_mode="workspace-write"', args)
+        self.assertNotIn("-m", args)
+        self.assertEqual(args[-3:-1], ["01a26b61-434b-75e3-97c4-06698c953cbd", "sigue"])
+
+    def test_run_codex_cuota_agotada(self):
+        m, cfg, b = self._codex("codex_exec_limite.jsonl", code=1)
+        r = m.run_codex(cfg, self.t, "hola")
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["limited"])
+        self.assertRegex(r["resets_at"], r"T15:42:00")
+
+    def test_run_codex_sin_turno_es_un_fallo(self):
+        m, cfg, b = self._codex("README.md", code=1)
+        r = m.run_codex(cfg, self.t, "hola")
+        self.assertFalse(r["ok"])
+        self.assertFalse(r.get("limited"))
+
+    def test_modelos_y_limites_de_codex(self):
+        m, cfg, b = self._codex("codex_exec_nueva.jsonl")
+        self.assertEqual(m.codex_model(cfg, "opus"), "gpt-5.6-sol")
+        self.assertEqual(m.codex_model(cfg, "codex/otro"), "otro")
+        self.assertIsNone(m.codex_model(cfg, None))
+        d = os.path.join(self.t, "nada", "sessions", "2026", "12", "12")
+        os.makedirs(d)
+        fx = os.path.join(os.path.dirname(AGENTE), "..", "tests", "fixtures", "codex_rate_limits.json")
+        with open(os.path.join(d, "rollout-x-abc.jsonl"), "w") as f:
+            f.write(json.dumps({"payload": {"type": "token_count", "rate_limits": json.load(open(fx))}}) + "\n")
+        lim = m.codex_limits("abc")
+        self.assertEqual(lim["five_hour"]["window_minutes"], 300)
+        self.assertEqual(lim["seven_day"]["resetsAt"], 1797701738)
+        self.assertEqual(lim["five_hour"]["utilization"], 0.0)
+
+    def test_uso_de_claude_y_codex_por_separado(self):
+        m, cfg, b = self._codex("codex_exec_nueva.jsonl")
+        cfg["usage_repo"] = "x/tablero"
+        m.publish_live = lambda cfg, force=False: None
+        w = {"utilization": 0.3, "resetsAt": 1}
+        m.publish_usage(cfg, {"five_hour": w})
+        m.publish_usage(cfg, {"five_hour": {**w, "utilization": 0.1}, "seven_day": w}, "codex")
+        self.assertEqual(m.LIVE["limits"], {"five_hour": w})
+        self.assertEqual(m.LIVE["limits_codex"]["five_hour"]["utilization"], 0.1)
+        self.assertIn("seven_day", m.LIVE["limits_codex"])
 
     def test_conversacion_perdida(self):
         self.turn()

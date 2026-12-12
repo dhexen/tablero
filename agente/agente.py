@@ -46,6 +46,13 @@ DEFAULTS = {
     "open_vscode": True,
     "claude": "claude",
     "claude_args": ["--dangerously-skip-permissions"],
+    # Codex CLI (T-034), el relevo de Claude cuando se acaba su cuota. `codex` puede ser la ruta completa (si no
+    # está en el PATH del servicio se busca en mise). Los `codex_args` van antes de «exec»; por defecto, que lea CLAUDE.md.
+    "codex": "codex",
+    "codex_args": ["-c", 'project_doc_fallback_filenames=["CLAUDE.md"]'],
+    # Herramientas en orden de preferencia. Sin «codex» la cuota agotada de Claude solo hace esperar a la renovación.
+    "engines": ["claude"],
+    "codex_sandbox": "workspace-write",   # al trabajar; en modo plan siempre read-only
     "code": "code",
     "ntfy_topic": "",            # opcional: aviso al móvil vía https://ntfy.sh/<tema>
     "self_update": True,         # hace git pull del repo tablero y se reinicia si hay versión nueva
@@ -58,7 +65,10 @@ DEFAULTS = {
     # los planes van con `plan` (con «opusplan», Opus), cada subtarea de un plan aprobado con `work`, y el resto con el
     # `model` del .claude/settings.json del proyecto o, si no tiene, con `default`.
     "models": {"default": "opusplan", "plan": "opusplan", "work": "sonnet",
-               "allowed": ["haiku", "sonnet", "opus", "opusplan"], "review": "sonnet"},
+               "allowed": ["haiku", "sonnet", "opus", "opusplan"], "review": "sonnet",
+               # Qué modelo de Codex hace de cada uno de Claude (sin entrada: el de Codex por defecto)
+               "codex": {"haiku": "gpt-5.6-luna", "sonnet": "gpt-5.6-terra", "opus": "gpt-5.6-sol",
+                         "opusplan": "gpt-5.6-sol"}},
     "max_subtasks": 10,          # un plan con más subtareas que estas no se divide
     # Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente). No hay lista de órdenes bloqueadas:
     # Claude puede hacer lo mismo que en VS Code. "claude_github": true le da además tus credenciales de GitHub.
@@ -480,6 +490,8 @@ def commit_board(d, branch, tid, changes, message):
         ch = changes(text) if callable(changes) else changes
         if not ch:
             return
+        if "agent_session" in ch:   # de quién es la conversación (Claude o Codex)
+            ch = {**ch, "agent_engine": (getattr(CURRENT, "engine", None) or "claude") if ch["agent_session"] else None}
         out = set_fields(text, tid, ch)
         if out == text:
             return
@@ -550,6 +562,18 @@ Antes de acabar, comprueba tu cambio como diga el CLAUDE.md del proyecto y haz u
 línea que diga exactamente {done}. Si no puedes acabarla o tienes que preguntarme algo, no la pongas."""
 STEP_DONE = "SUBTAREA HECHA"
 
+HANDOFF = """
+
+---
+Traspaso: esta tarea ya la había empezado {prev}, que se ha quedado sin cuota, y no tienes su conversación: empiezas
+de cero con lo que dejó. Lo que hay hecho está en la rama (commits) y en los informes; no repitas lo ya hecho.
+
+Informes anteriores (agent_notes):
+{notes}
+
+Commits de la rama sobre {base}:
+{log}
+"""
 GO = "Adelante: ya puedes hacer cambios."
 CONTINUE = "Sigue donde lo dejaste."
 MERGE = """He dado el visto bueno, pero la rama no se puede fusionar: {why}
@@ -662,8 +686,8 @@ def current_block(d, default, tid):
 
 # Campos de la tarea que son del tablero y del agente, no de la petición: Claude no los ve (como en VS Code, donde
 # solo le llega lo que pides). Los informes anteriores (agent_notes) ya están en su conversación si la retoma.
-INTERNAL_FIELDS = ("agent", "agent_notes", "agent_session", "agent_branch", "agent_cost", "agent_tokens", "agent_model",
-                   "agent_subtasks", "agent_stop", "agent_request", "pr", "pr_otros", "model", "review", "updated", "status")
+INTERNAL_FIELDS = ("agent", "agent_notes", "agent_session", "agent_branch", "agent_cost", "agent_tokens", "agent_model", "agent_engine",
+                   "agent_subtasks", "agent_stop", "agent_request", "agent_wait", "pr", "pr_otros", "model", "review", "updated", "status")
 
 
 def for_claude(block):
@@ -716,6 +740,49 @@ def rate_limits(events):
         elif info.get("rateLimitType") and info.get("utilization") is not None:
             limits = {**(limits or {}), info["rateLimitType"]: info}
     return limits
+
+
+LIMIT_TEXT = re.compile(r"hit your (?:usage )?limit|usage limit reached|limit reached", re.I)
+
+
+def limit_info(events, data, text):
+    """¿Se ha acabado la cuota de la suscripción? Devuelve (agotada, resets_at ISO o None): lo dice un
+    rate_limit_event con estado «rejected» o el texto «You've hit your limit» del resultado."""
+    resets, rejected = None, False
+    for e in events:
+        info = e.get("rate_limit_info") if e.get("type") == "rate_limit_event" else None
+        if not isinstance(info, dict):
+            continue
+        if str(info.get("status") or "").lower() == "rejected":
+            rejected = True
+            resets = info.get("resetsAt") or resets
+        elif str(info.get("status") or "").lower() == "allowed":
+            rejected, resets = False, None   # un aviso posterior dice que ya hay cuota
+    said = bool(data.get("is_error")) and bool(LIMIT_TEXT.search(text))
+    if not (rejected and data.get("is_error")) and not said:
+        return False, None
+    if resets is None:
+        for e in events:
+            info = e.get("rate_limit_info") if e.get("type") == "rate_limit_event" else None
+            if isinstance(info, dict) and info.get("resetsAt") and str(info.get("status") or "").lower() == "rejected":
+                resets = info["resetsAt"]
+    try:
+        n = float(resets)
+        n = n / 1000 if n > 1e11 else n   # segundos o milisegundos desde 1970
+        return True, datetime.datetime.fromtimestamp(n).astimezone().isoformat(timespec="seconds")
+    except (TypeError, ValueError):
+        return True, None
+
+
+def still_waiting(until):
+    """¿Falta aún para la hora (ISO) en que se renueva la cuota?"""
+    try:
+        t = datetime.datetime.fromisoformat(str(until))
+    except (TypeError, ValueError):
+        return False
+    if t.tzinfo is None:
+        t = t.astimezone()
+    return t > datetime.datetime.now().astimezone()
 
 
 class ClaudeRun:
@@ -983,8 +1050,12 @@ def publish_live(cfg, force=False):
         for d in tareas:
             if d.get("sesion"):
                 d["conversacion"] = conv_file(d["repo"], d["id"])
-        if LIVE["limits"]:
-            files["uso.json"] = {"updated": LIVE["limits_at"], **LIVE["limits"]}
+        if LIVE["limits"] or LIVE.get("limits_codex"):
+            # Claude en las claves de siempre (index.html antiguo); Codex aparte en «codex»
+            uso = {"updated": LIVE.get("limits_at") or LIVE["limits_codex_at"], **(LIVE["limits"] or {})}
+            if LIVE.get("limits_codex"):
+                uso["codex"] = {"updated": LIVE["limits_codex_at"], **LIVE["limits_codex"]}
+            files["uso.json"] = uso
         LIVE["dirty"], LIVE["pushed"] = False, time.time()
     for d in tareas:
         if d.get("conversacion"):
@@ -1128,6 +1199,12 @@ def run_claude(cfg, d, prompt, session=None, model=None, plan=False):
         if plans and plans[-1].strip() not in text:
             text = (plans[-1].strip() + "\n\n" + text).strip()
     errors = " ".join(str(x) for x in (data.get("errors") or []) if x).strip()
+    limited, resets_at = limit_info(events, data, text or errors)
+    if limited:   # cuota agotada: no es un fallo, quien llama espera a la renovación
+        return {"ok": False, "limited": True, "resets_at": resets_at, "session": data.get("session_id") or session,
+                "text": text or errors or "Claude ha llegado al límite de uso.",
+                "cost": float(data.get("total_cost_usd") or 0), "tokens": tokens, "out": out, "cache": cache,
+                "limits": limits}
     if not text and (errors or data.get("startup_failure_reason")):   # p. ej. --resume de una sesión que ya no está
         lost = data.get("startup_failure_reason") == "resume_target_not_found" or "no conversation found" in errors.lower()
         return {"ok": False, "lost_session": lost, "session": data.get("session_id") or session,
@@ -1146,6 +1223,242 @@ def run_claude(cfg, d, prompt, session=None, model=None, plan=False):
             "limits": limits}
 
 
+def codex_bin(cfg):
+    """Ruta de Codex: la de la config si está en el PATH; si no (el servicio no ve el PATH de mise), la última
+    instalación de node de mise."""
+    c = cfg.get("codex") or "codex"
+    if shutil.which(c):
+        return c
+    found = sorted(glob.glob(os.path.expanduser("~/.local/share/mise/installs/node/*/bin/codex")))
+    return found[-1] if found else c
+
+
+def codex_model(cfg, model):
+    """Modelo de Codex equivalente al de Claude `model`; «codex/xxx» es el modelo xxx tal cual; None = el suyo."""
+    model = str(model or "")
+    if model.startswith("codex/"):
+        return model[6:] or None
+    return ((cfg.get("models") or {}).get("codex") or {}).get(model) or None
+
+
+def codex_limits(session):
+    """Uso de la suscripción de Codex: el último `token_count` del fichero de sesión (--json no lo emite).
+    {"five_hour": {...}, "seven_day": {...}} con utilization (0-1) y resetsAt (epoch), o None."""
+    if not session:
+        return None
+    home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    files = glob.glob(os.path.join(home, "sessions", "*", "*", "*", f"rollout-*{session}.jsonl"))
+    rl = None
+    for f in files[:1]:
+        try:
+            with open(f, encoding="utf-8") as fh:
+                for line in fh:
+                    if '"token_count"' in line:
+                        try:
+                            x = (json.loads(line).get("payload") or {}).get("rate_limits")
+                        except ValueError:
+                            continue
+                        rl = x or rl
+        except OSError:
+            pass
+    if not isinstance(rl, dict):
+        return None
+    out = {}
+    for src, dst in (("primary", "five_hour"), ("secondary", "seven_day")):
+        w = rl.get(src)
+        if isinstance(w, dict):
+            pct = w.get("used_percent")   # mismo formato que Claude: utilization 0-1 y resetsAt (epoch)
+            out[dst] = {"utilization": None if pct is None else float(pct) / 100, "resetsAt": w.get("resets_at"),
+                        "window_minutes": w.get("window_minutes")}
+    return out or None
+
+
+CODEX_LIMIT_TEXT = re.compile(r"usage limit", re.I)
+CODEX_RETRY_AT = re.compile(r"try again at (\d{1,2}):(\d{2})\s*([AP]M)?", re.I)
+
+
+def codex_event_message(e):
+    return str(e.get("message") or (e.get("error") or {}).get("message") or "")
+
+
+def codex_limit_info(events, limits):
+    """¿Se ha acabado la cuota de Codex? Lo dice un `error`/`turn.failed` con «You've hit your usage limit…».
+    Devuelve (agotada, resets_at ISO o None): la hora sale del propio texto («try again at 3:42 PM») o, si no,
+    de la ventana llena que informa el fichero de sesión."""
+    msg = next((codex_event_message(e) for e in reversed(events) if e.get("type") in ("error", "turn.failed")
+                and CODEX_LIMIT_TEXT.search(codex_event_message(e))), None)
+    if msg is None:
+        return False, None
+    now = datetime.datetime.now().astimezone()
+    m = CODEX_RETRY_AT.search(msg)
+    if m:
+        h, mi, ap = int(m.group(1)), int(m.group(2)), (m.group(3) or "").upper()
+        if ap:
+            h = h % 12 + (12 if ap == "PM" else 0)
+        if h < 24 and mi < 60:
+            t = now.replace(hour=h, minute=mi, second=0, microsecond=0)
+            if t <= now:
+                t += datetime.timedelta(days=1)
+            return True, t.isoformat(timespec="seconds")
+    ends = [w["resetsAt"] for w in (limits or {}).values()
+            if isinstance(w, dict) and w.get("resetsAt") and (w.get("utilization") or 0) >= 1]
+    if ends:
+        return True, datetime.datetime.fromtimestamp(min(ends)).astimezone().isoformat(timespec="seconds")
+    return True, None
+
+
+def run_codex(cfg, d, prompt, session=None, model=None, plan=False):
+    """Como run_claude, pero con Codex CLI (`codex exec --json` / `codex exec resume`). Mismo resultado:
+    {ok, text, session, cost, tokens, out, cache, limits} (+ limited y resets_at si se acabó la cuota).
+    Con `plan`, sandbox de solo lectura; si no, sin pedir permisos y con el sandbox de `codex_sandbox`.
+    Codex no informa del coste en dinero (cost = 0)."""
+    sandbox = "read-only" if plan else cfg.get("codex_sandbox") or "workspace-write"
+    exe = codex_bin(cfg)
+    args = [exe, *cfg.get("codex_args", []), "-c", 'approval_policy="never"']
+    cm = codex_model(cfg, model)
+    if session:   # `resume` no acepta -s ni -C: el sandbox va por configuración
+        args += ["exec", "resume", "--json", "--skip-git-repo-check", "-c", f'sandbox_mode="{sandbox}"']
+        args += (["-m", cm] if cm else []) + [session, prompt]
+    else:
+        args += ["exec", "--json", "--skip-git-repo-check", "-s", sandbox] + (["-m", cm] if cm else []) + [prompt]
+    env = claude_env(cfg)
+    if os.path.isabs(exe):
+        env["PATH"] = os.path.dirname(exe) + os.pathsep + env.get("PATH", "")
+    task = getattr(CURRENT, "task", None)
+    if task and session:
+        live_set(task[0], task[2], sesion=session)
+
+    def on_event(e):
+        if task and e.get("type") == "thread.started" and e.get("thread_id"):
+            live_set(task[0], task[2], sesion=e["thread_id"])
+    p = run_until_result(args, d, int(cfg["timeout_minutes"]) * 60, env, on_event=on_event,
+                         should_stop=(lambda: stop_requested(*task)) if task else None)
+    events = []
+    for line in (p.stdout or "").splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict):
+                events.append(e)
+    sid = next((e["thread_id"] for e in events if e.get("type") == "thread.started" and e.get("thread_id")), session)
+    if p.timed_out:
+        return {"ok": False, "text": f"Codex no terminó en {cfg['timeout_minutes']} minutos y lo he parado.",
+                "session": sid}
+    if p.stopped:
+        return {"ok": False, "stopped": True, "text": "La has parado desde el tablero.", "session": sid}
+    msgs = [e["item"] for e in events if e.get("type") == "item.completed"
+            and (e.get("item") or {}).get("type") == "agent_message" and (e["item"].get("text") or "").strip()]
+    final = [m for m in msgs if m.get("phase") == "final_answer"] or msgs
+    text = str(final[-1]["text"]).strip() if final else ""
+    done = [e.get("usage") or {} for e in events if e.get("type") == "turn.completed"]
+    n = lambda k: sum(int(u.get(k) or 0) for u in done)
+    tokens, out, cache = n("input_tokens") + n("output_tokens"), n("output_tokens"), n("cached_input_tokens")
+    limits = codex_limits(sid)
+    if limits:
+        publish_usage(cfg, limits, "codex")
+    base = {"session": sid, "cost": 0.0, "tokens": tokens, "out": out, "cache": cache, "limits": limits}
+    limited, resets_at = codex_limit_info(events, limits)
+    if limited:   # cuota agotada: no es un fallo, quien llama espera a la renovación
+        return {**base, "ok": False, "limited": True, "resets_at": resets_at,
+                "text": text or "Codex ha llegado al límite de uso."}
+    if not done:
+        err = next((codex_event_message(e) for e in reversed(events) if e.get("type") in ("error", "turn.failed")),
+                   "") or (p.stderr or "").strip()[-1500:]
+        lost = bool(session) and "no session" in err.lower()
+        return {**base, "ok": False, "lost_session": lost,
+                "text": f"Codex terminó con código {p.returncode} sin acabar el turno:\n{err}".strip()}
+    if not text:
+        return {**base, "ok": False, "text": "Codex terminó sin decir nada: puede que se cortara a mitad. Reintenta "
+                "donde se quedó para que siga."}
+    return {**base, "ok": p.returncode == 0 or p.lingered, "text": text}
+
+
+ENGINE_NAMES = {"claude": "Claude", "codex": "Codex"}
+QUOTA = {}   # herramienta -> hora ISO en que se le renueva la cuota (en memoria: al reiniciar se vuelve a probar)
+
+
+def engines_of(cfg):
+    """Herramientas activas, en orden de preferencia (siempre alguna: sin config, solo Claude)."""
+    out = [e for e in (cfg.get("engines") or []) if e in ENGINE_NAMES]
+    return list(dict.fromkeys(out)) or ["claude"]
+
+
+def mark_limited(cfg, engine, until):
+    """Anota que `engine` no tiene cuota hasta `until` (sin hora, se prueba de nuevo pasado un rato)."""
+    if not until:
+        until = (datetime.datetime.now().astimezone()
+                 + datetime.timedelta(minutes=int(cfg.get("limit_retry_minutes") or 30))).isoformat(timespec="seconds")
+    QUOTA[engine] = until
+    return until
+
+
+def quota_left(engine):
+    return still_waiting(QUOTA.get(engine))
+
+
+def earliest_renewal(engines):
+    """La renovación más próxima de entre `engines` (hora ISO) o None."""
+    ends = []
+    for e in engines:
+        try:
+            t = datetime.datetime.fromisoformat(str(QUOTA.get(e)))
+        except (TypeError, ValueError):
+            continue
+        ends.append(t if t.tzinfo else t.astimezone())
+    return min(ends).isoformat(timespec="seconds") if ends else None
+
+
+def engine_of_model(model):
+    """La herramienta a la que pertenece un modelo fijado en la tarea («codex/xxx» es de Codex)."""
+    return "codex" if str(model or "").strip().lower().startswith("codex/") else "claude"
+
+
+def candidate_engines(cfg, current=None, fixed=None):
+    """Herramientas posibles, por orden: la de la conversación (`current`) y luego las de `engines`. Un `model`
+    fijado en la tarea manda y no se cambia de herramienta."""
+    engines = engines_of(cfg)
+    if fixed:
+        forced = engine_of_model(fixed)
+        return [forced if forced in engines else engines[0]]
+    return ([current] + [e for e in engines if e != current]) if current in engines else engines
+
+
+def pick_engine(cfg, current=None, fixed=None, tried=()):
+    """La primera herramienta candidata con cuota que no se haya probado ya, o None."""
+    return next((e for e in candidate_engines(cfg, current, fixed) if e not in tried and not quota_left(e)), None)
+
+
+def handoff(d, default, tid, base, prev):
+    """Lo que se le cuenta a la herramienta que releva a otra a mitad de tarea (no hay conversación que seguir)."""
+    lines, blk = task_in(read_board(d, default) or "", tid)
+    notes = (get_field(lines, blk, "agent_notes") or "").strip()[-6000:] or "(ninguno)"
+    log_ = git(d, "log", "--oneline", "-n", "40", f"origin/{base}..HEAD", check=False).stdout.strip() or "(ninguno)"
+    return HANDOFF.format(prev=prev, notes=notes, base=base, log=log_)
+
+
+def run_engine(cfg, engine, d, prompt, session=None, model=None, plan=False):
+    return (run_codex if engine == "codex" else run_claude)(cfg, d, prompt, session=session, model=model, plan=plan)
+
+
+def run_fresh(cfg, d, prompt, model, plan=False):
+    """Una conversación nueva con la primera herramienta que tenga cuota (revisiones). Si no queda ninguna,
+    devuelve el último resultado, con limited."""
+    tried, r = set(), {"ok": False, "text": "No queda cuota en ninguna herramienta.", "session": None, "cost": 0,
+                       "tokens": 0, "out": 0, "cache": 0, "limits": None}
+    while True:
+        e = pick_engine(cfg, tried=tried)
+        if not e:
+            return r
+        r = run_engine(cfg, e, d, prompt, model=model, plan=plan)
+        if not r.get("limited"):
+            return r
+        mark_limited(cfg, e, r.get("resets_at"))
+        tried.add(e)
+
+
 USAGE_STATE = {"published": 0.0}
 
 
@@ -1153,14 +1466,17 @@ def usage_repo(cfg):
     return cfg.get("usage_repo") or next((r for r in cfg["repos"] if r.split("/")[-1] == "tablero"), None)
 
 
-def publish_usage(cfg, limits):
+def publish_usage(cfg, limits, engine="claude"):
     """Deja el último uso de la suscripción en uso.json, en una rama aparte del repo del tablero con un solo commit
     (se reescribe cada vez: no llena el historial ni toca la rama principal)."""
     if not usage_repo(cfg) or not limits:
         return
     with LIVE["lock"]:
-        LIVE["limits"] = {k: limits[k] for k in ("five_hour", "seven_day") if isinstance(limits.get(k), dict)}
-        LIVE["limits_at"] = now_iso()
+        mine = {k: limits[k] for k in ("five_hour", "seven_day") if isinstance(limits.get(k), dict)}
+        if engine == "codex":
+            LIVE["limits_codex"], LIVE["limits_codex_at"] = mine, now_iso()
+        else:
+            LIVE["limits"], LIVE["limits_at"] = mine, now_iso()
     publish_live(cfg, force=True)
     USAGE_STATE["published"] = time.time()
 
@@ -1280,7 +1596,9 @@ def limits_line(limits):
 
 def usage_summary(use, model=None):
     """Resumen de una ejecución para el informe y el aviso: modelo, coste, tokens y uso restante."""
-    bits = [f"Modelo: {model}" if model else "",
+    eng = getattr(CURRENT, "engine", None)
+    bits = [f"Herramienta: {ENGINE_NAMES.get(eng, eng)}" if eng else "",
+            f"Modelo: {model}" if model else "",
             f"coste aproximado: {use['cost']:.2f} USD" if use["cost"] else "",
             f"tokens: {fmt_tokens(use['tokens'])} ({fmt_tokens(use['out'])} de salida, "
             f"{fmt_tokens(use['cache'])} leídos de caché)" if use["tokens"] else ""]
@@ -1676,7 +1994,7 @@ def review_work(cfg, repo, d, base, branch, tid, block, use):
     live_set(repo, tid, fase=f"revisa {name}")
     log(f"{repo} {tid}: revisión con {model}")
     try:
-        r = run_claude(cfg, d, REVIEW.format(repo=repo, branch=branch, base=base, tid=tid, block=block), model=model)
+        r = run_fresh(cfg, d, REVIEW.format(repo=repo, branch=branch, base=base, tid=tid, block=block), model)
         add_usage(use, r)
         text = r["text"][:REVIEW_MAX] if r["ok"] else f"No se ha podido revisar: {r['text'][:500]}"
     except Exception as e:
@@ -1955,6 +2273,31 @@ def finish_plan(cfg, repo, d, default, tid, title, ok, report, use, model, sessi
            f"{repo.split('/')[1]}: {title}\n\n{first_lines(report)}", kind="ok" if ok else "error", task=(repo, tid))
 
 
+def wait_for_quota(cfg, repo, d, default, base, branch, tid, title, plan, use, model, session, r, request, who="Claude"):
+    """Claude se ha quedado sin cuota: la tarea no falla, sigue en la cola con `agent_wait` (hora de renovación) y el
+    agente no la recoge hasta entonces. Se guarda el avance y la conversación para seguir donde se quedó."""
+    until = r.get("resets_at") or mark_limited(cfg, "claude", None)   # sin hora, se prueba de nuevo pasado un rato
+    when = until[11:16] if len(until) >= 16 else until
+    if str(until)[:10] != today():
+        when = f"{until[8:10]}/{until[5:7]} {when}"
+    log(f"{repo} {tid}: sin cuota de {who}; espera hasta {until}")
+    try:
+        if branch and not plan and save_branch(d, base, tid, "avance antes del límite", branch):
+            git(d, "push", "-q", "-u", "origin", branch, check=False)
+    except Exception as e:
+        log(f"No he podido guardar el avance en la rama: {e}")
+    stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
+    note = f"{stamp} · Se ha llegado al límite de uso de {who}. La tarea sigue en la cola y se reanudará sola a partir de las {when}."
+    commit_board(d, default, tid,
+                 lambda text: {"agent": "cola", "agent_wait": until, "agent_session": session, "agent_stop": None,
+                               "agent_request": request or None, "updated": today(),
+                               **({} if plan else {"agent_branch": branch}), **usage_fields(text, tid, use),
+                               "agent_notes": with_history(text, tid, note)},
+                 f"Agente: {tid} espera la cuota")
+    notify(cfg, f"{tid} · sin cuota de {who}", f"{repo.split('/')[1]}: {title}\n\nSe reanuda a partir de las {when}.",
+           kind="error", task=(repo, tid))
+
+
 def process(cfg, repo, d, default, tid, block_text, title, fields):
     """Un turno de la conversación de la tarea. En «pendiente», Claude solo prepara el plan (modo plan, sin rama ni
     cambios); en «en curso», trabaja en su rama. Cuando Claude para, le toca al usuario."""
@@ -1970,9 +2313,10 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             log(f"{repo} {tid}: no he podido mirar su pull request: {e}")
     phase = "prepara el plan" if plan else "trabajando"
     log(f"{repo} {tid}: {phase} «{title}»" + (" (sigue su conversación)" if session else ""))
-    commit_board(d, default, tid, {"agent": "trabajando", "agent_stop": None, "updated": today()},
+    commit_board(d, default, tid, {"agent": "trabajando", "agent_stop": None, "agent_wait": None, "updated": today()},
                  f"Agente: {'plan de' if plan else 'trabajo en'} {tid}")
     CURRENT.task = (repo, default, tid)
+    CURRENT.engine = (fields.get("agent_engine") or "claude") if session else None
     CURRENT.steps = []
     live_start(repo, tid, title, phase)
     publish_live(cfg, force=True)
@@ -2061,6 +2405,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                 say = (request or CONTINUE) + attach
         else:
             say = whole
+        prev_engine = (fields.get("agent_engine") or "claude") if session else None
         inherited = pick_model(cfg, fields.get("agent_model")) if session else None
         if plan:
             chosen = pick_model(cfg, cfg["models"]["plan"], cfg["models"]["default"])
@@ -2068,17 +2413,51 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             chosen = inherited or pick_model(cfg, cfg["models"]["work"])
         else:
             chosen = inherited or pick_model(cfg, project_model(d, base), cfg["models"]["default"])
-        model = pick_model(cfg, fields.get("model")) or chosen
-        r = run_claude(cfg, d, say, session=session, model=model, plan=plan)
-        if not r["ok"] and session and (r.get("lost_session") or "no conversation found" in r["text"].lower()):
+        fixed = (fields.get("model") or "").strip() or None
+        tried, r = set(), None
+        model = pick_model(cfg, fixed) or chosen
+        while True:
+            engine = pick_engine(cfg, prev_engine, fixed, tried)
+            if engine is None:   # ninguna tiene cuota: a esperar a la renovación más próxima
+                names = candidate_engines(cfg, prev_engine, fixed)
+                until = earliest_renewal(names)
+                who = " y ".join(ENGINE_NAMES[e] for e in engines_of(cfg) if e in names)
+                wait_for_quota(cfg, repo, d, default, base, branch, tid, title, plan, use, model, session,
+                               {**(r or {}), "resets_at": until}, request, who=who)
+                return
+            CURRENT.engine = engine
+            same = engine == prev_engine
+            if engine == "codex":   # el modelo de Codex, o el equivalente al de Claude que tocaría
+                model = (fixed if engine_of_model(fixed) == "codex" else None) or (
+                    (fields.get("agent_model") or "") if same and str(fields.get("agent_model") or "").startswith("codex/") else None) or (
+                    "codex/" + (codex_model(cfg, chosen) or "") if codex_model(cfg, chosen) else "codex")
+            else:
+                model = pick_model(cfg, fixed) or (inherited if same else None) or chosen
+            s_prev = session if same else None
+            if not s_prev:
+                prompt = whole
+                if session:   # cambio de herramienta: conversación nueva con lo que hay
+                    prompt += handoff(d, default, tid, base, ENGINE_NAMES.get(prev_engine, prev_engine))
+                    log(f"{repo} {tid}: relevo de {prev_engine} a {engine}")
+                    session = None
+            else:
+                prompt = say
+            r = run_engine(cfg, engine, d, prompt, session=s_prev, model=model, plan=plan)
+            if not r["ok"] and s_prev and (r.get("lost_session") or "no conversation found" in r["text"].lower()):
+                add_usage(use, r)
+                log(f"{repo} {tid}: la conversación ya no está en este PC; empiezo otra")
+                session = None
+                r = run_engine(cfg, engine, d, whole, model=model, plan=plan)
             add_usage(use, r)
-            log(f"{repo} {tid}: la conversación ya no está en este PC; empiezo otra")
-            session = None
-            r = run_claude(cfg, d, whole, model=model, plan=plan)
-        add_usage(use, r)
-        session = r["session"] or session
-        log(f"{repo} {tid}: Claude terminó ({'bien' if r['ok'] else 'con error'})")
-        report = r["text"] or "Claude terminó sin decir nada."
+            session = r["session"] or session
+            prev_engine = engine
+            if not r.get("limited"):
+                break
+            mark_limited(cfg, engine, r.get("resets_at"))
+            tried.add(engine)
+            log(f"{repo} {tid}: sin cuota de {ENGINE_NAMES[engine]}")
+        log(f"{repo} {tid}: {ENGINE_NAMES[engine]} terminó ({'bien' if r['ok'] else 'con error'})")
+        report = r["text"] or f"{ENGINE_NAMES[engine]} terminó sin decir nada."
         if plan:
             finish_plan(cfg, repo, d, default, tid, title, r["ok"], report, use, model, session)
         elif at is not None:
@@ -2108,7 +2487,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         notify(cfg, f"{tid} · el PC falló", f"{repo.split('/')[1]}: {title}\n\n{e}", kind="error",
                task=(repo, tid))
     finally:
-        CURRENT.task = None
+        CURRENT.task = CURRENT.engine = None
         live_end(repo, tid)
         publish_live(cfg, force=True)
         git(d, "checkout", "-q", "-f", default, check=False)
@@ -2147,8 +2526,11 @@ def scan(cfg, wanted, skip=()):
                 if (get_field(lines, b, "agent") or "").lower() == wanted:
                     block = "\n".join(l[b["F"] - 2:] for l in lines[b["start"]:b["end"]])
                     fields = {k: get_field(lines, b, k)
-                              for k in ("agent_session", "agent_branch", "agent_model", "model", "agent_request", "pr", "pr_otros", "status",
-                                        "agent_merge", "agent_subtasks")}
+                              for k in ("agent_session", "agent_branch", "agent_model", "agent_engine", "model", "agent_request", "pr", "pr_otros",
+                                        "status", "agent_merge", "agent_subtasks", "agent_wait")}
+                    if wanted == "cola" and still_waiting(fields["agent_wait"]):
+                        complete = False   # espera la cuota: que el PC no se apague antes de la renovación
+                        continue
                     hit = repo, d, default, b["id"], block, get_field(lines, b, "title") or b["id"], fields
                     if (fields["status"] or "").lower() != "pendiente":
                         return hit

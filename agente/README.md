@@ -121,3 +121,58 @@ Comprobado, Decisiones, Próximos pasos, Qué revisar…). Dentro entiende Markd
 Nunca se inserta HTML del informe (todo se construye con nodos de texto). Si pides mockups, el agente te da
 directamente la URL de vista previa de la rama (htmlpreview.github.io) para abrirla antes de fusionar.
 Los informes pueden llegar a 16.000 caracteres, el «Paso a paso» a 12.000 (cada frase hasta 700) y la charla a 60.000.
+
+## Relevo entre Claude y Codex (T-034)
+
+`"engines": ["claude", "codex"]` (por defecto solo `claude`): orden de preferencia. Si la herramienta de la conversación
+no tiene cuota se usa la siguiente, con una conversación nueva y un traspaso (tarea, informes, commits de la rama,
+lo contestado). `agent_engine` en la tarea dice de quién es `agent_session`. Un `model` fijado en la tarea manda
+(`codex/<modelo>` es de Codex, el resto de Claude) y no cambia de herramienta. Si ninguna tiene cuota, la tarea espera en
+la cola a la renovación más próxima (también si solo hay Claude: la tarea no pasa a `agent: error` por quedarse sin cuota,
+y no se relanza antes de `resets_at`). Las revisiones también usan la que tenga cuota.
+
+- **Cómo funciona:** `run_claude` y `run_codex` devuelven `limited` y `resets_at` cuando se acaba la cuota (5 h o semanal).
+  El agente elige la primera herramienta de `engines` sin límite vigente; si no es la de `agent_engine`, empieza una
+  conversación nueva con el traspaso. Planes, trabajo, subtareas (Codex también debe acabar con `SUBTAREA HECHA`),
+  revisión y fusión pasan por esa misma elección.
+- **Tablero:** `uso.json` lleva el uso de Claude en las claves de siempre (`five_hour`, `seven_day`) y el de Codex aparte, en
+  `codex`. `agent_model` de lo hecho por Codex lleva el prefijo `codex/`.
+- **Que Codex lea CLAUDE.md:** `codex_args` (por defecto) pasa `project_doc_fallback_filenames=["CLAUDE.md"]`; para sesiones
+  interactivas, la misma línea en `~/.codex/config.toml`, o un `AGENTS.md` que diga «sigue CLAUDE.md».
+- **Sesión interactiva:** no hay relevo automático; al llegar al límite abre `codex` en la misma carpeta. Las conversaciones
+  no se pasan de una herramienta a otra: lo compartido es el repo (commits, rama, `.board/tasks.yaml`).
+
+## Codex CLI (T-034)
+
+Sesión iniciada con ChatGPT Plus (`codex login status`). **Ruta:** `codex` está en `~/.local/share/mise/installs/node/lts/bin`; en el PATH de ssh/del servicio solo suele estar el shim de mise (`~/.local/share/mise/shims/codex`). Al escribir `run_codex`, comprobar el PATH del servicio o fijar la ruta completa en la config (`"codex"`).
+
+Instalado en el mini PC con `npm i -g @openai/codex` (versión probada: `codex-cli 0.177.3`; comprobar con `codex --version`).
+Todavía no lo usa `agente.py`.
+
+**Iniciar sesión (lo hace el usuario, una vez, en el mini PC):** `codex login --device-auth`
+y seguir el enlace y el código desde cualquier otro dispositivo. Comprobar con `codex login status`.
+Sin sesión, `codex exec` falla con «Not logged in». Alternativas: `codex login --with-api-key` (facturación por API, no la suscripción) o la variable `CODEX_API_KEY`.
+
+**Opciones de `codex exec` en esta versión** (comprobadas con `--help`):
+
+- Sesión nueva: `codex exec --json [-m MODELO] [-s SANDBOX] [-C DIR] "PROMPT"` (el prompt también puede ir por stdin, con `-`).
+- Seguir una sesión: `codex exec resume [--json] [-m MODELO] SESION_ID "PROMPT"` (`--last` para la más reciente). **`resume` no acepta `-s`/`--sandbox`** ni `-C`: usa los de la sesión o los de la config.
+- Sandbox: `-s read-only` (modo plan: no cambia nada), `-s workspace-write` (trabajar) o `-s danger-full-access`.
+- Sin pedir permisos: la opción global `-a never` va **antes** de `exec` (`codex -a never exec …`; `exec` no la tiene propia), o `-c 'approval_policy="never"'` (que sirve también con `resume`). Con `never`, los fallos se devuelven al modelo sin preguntar. `--dangerously-bypass-approvals-and-sandbox` quita también el sandbox: solo si el PC ya está aislado.
+- Modelo: `-m`. Otros: `--skip-git-repo-check`, `--ephemeral` (no guarda sesión), `-o FICHERO` (último mensaje), `--output-schema`, `--strict-config`, `--ignore-user-config`, `--add-dir`.
+- Salida `--json`: una línea JSON por evento (`thread.started` con `thread_id`, `item.completed` con `agent_message`, `turn.completed` con `usage`, `error`/`turn.failed`). Ejemplos reales en `tests/fixtures/` (salvo el de límite; ver su README).
+- Aviso de límite: el texto del binario es «You've hit your usage limit…» (varias variantes: Plus, Pro, admin). Puede incluir la hora de renovación.
+
+**Que lea CLAUDE.md:** Codex lee `AGENTS.md` (y `AGENTS.override.md`). La opción `project_doc_fallback_filenames` existe en esta versión; en `$CODEX_HOME/config.toml` (por defecto `~/.codex/config.toml`):
+
+```toml
+project_doc_fallback_filenames = ["CLAUDE.md"]
+```
+
+Solo se usa si no hay `AGENTS.md` en esa carpeta. También se puede pasar por tarea con `-c 'project_doc_fallback_filenames=["CLAUDE.md"]'`.
+
+**Aviso:** `CODEX_HOME` no puede estar bajo `/tmp` (Codex no puede crear sus ayudantes y avisa).
+
+**Observado en la prueba real:** `codex -a never exec` seguía avisando de «configured to ask a human for approval» en `resume`; en `resume` usar `-c 'approval_policy="never"'`. Pasar `</dev/null` evita «Reading additional input from stdin». Los límites (5 h / semanal, `used_percent`, `resets_at`) no salen en `--json`: están en el evento `token_count` del fichero de sesión en `~/.codex/sessions/` (`tests/fixtures/codex_rate_limits.json`). Modelos disponibles: `~/.codex/models_cache.json` (`slug`).
+
+**`run_codex` (T-034 3/6):** `agente.py` lo lanza como `codex <codex_args> -c approval_policy="never" exec --json -s <sandbox> [-m modelo] "prompt"` (o `exec resume … -c sandbox_mode="…" <id>`). Plan = `read-only`; trabajo = `codex_sandbox` (por defecto `workspace-write`). Config: `codex` (si no está en el PATH del servicio se busca en `~/.local/share/mise/installs/node/*/bin`), `codex_args` (por defecto que lea CLAUDE.md) y `models.codex` (equivalencia haiku/sonnet/opus/opusplan → modelo de Codex; un `model` «codex/xxx» usa xxx). Devuelve lo mismo que `run_claude` (coste 0: Codex no lo da); la cuota agotada sale como `limited` + `resets_at`, leído del texto «try again at …» o del fichero de sesión.
