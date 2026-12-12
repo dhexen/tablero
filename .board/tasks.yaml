@@ -68,13 +68,12 @@ tasks:
     title: "Subtareas reales: Opus planifica, se aprueba y Sonnet las hace de una en una"
     description: "Que el plan de Opus salga como lista de subtareas en la ficha, se pueda editar y aprobar, y el PC las haga con Sonnet de una en una, cada una en una conversación nueva, con commit y comprobaciones."
     why: "Petición del usuario: quiere aprobar un plan por subtareas, ejecutar con el modelo barato y que el contexto no se acumule."
-    status: revision
+    status: hecho
     priority: media
     area: agente
     created: 2026-12-12
     updated: 2026-12-12
     notes: "12/12: hecho en la rama agente/t-033-subtareas-reales (sin fusionar). Pasan 24 pruebas del agente y 20 del tablero (en Edge, Windows) y pyflakes. Falta la prueba real en el mini PC, que solo se puede hacer después de fusionar."
-    agent_branch: agente/t-033-subtareas-reales
     subtasks:
       - title: "Decidir: deshacer en parte T-023 y T-029"
         status: hecho
