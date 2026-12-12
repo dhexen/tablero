@@ -1,0 +1,15 @@
+{
+ "updated": "2026-12-12T20:31:09+01:00",
+ "openai": {
+  "five_hour": {
+   "utilization": 0.0,
+   "resetsAt": 1797114938
+  },
+  "seven_day": {
+   "utilization": 0.0,
+   "resetsAt": 1797701738
+  },
+  "plan": "plus",
+  "updated": "2026-12-12T20:31:09+01:00"
+ }
+}
