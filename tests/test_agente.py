@@ -2,7 +2,9 @@
 
     python3 -m unittest discover -s tests -p 'test_*.py'
 """
+import datetime
 import importlib.util
+import json
 import os
 import subprocess
 import tempfile
@@ -71,7 +73,8 @@ class Agente(unittest.TestCase):
         if r.get("durante"):
             r["durante"]()
         return {"ok": r.get("ok", True), "text": r.get("text", "Hecho."), "session": r.get("session", session or "s-1"), "cost": r.get("cost", 0),
-                "tokens": 0, "out": 0, "cache": 0, "limits": None, "lost_session": r.get("lost", False)}
+                "tokens": 0, "out": 0, "cache": 0, "limits": None, "lost_session": r.get("lost", False),
+                **({"limited": True, "resets_at": r.get("resets_at")} if r.get("limited") else {})}
 
     def board(self):
         return sh(self.remote, "show", "main:.board/tasks.yaml")
@@ -359,6 +362,49 @@ class Agente(unittest.TestCase):
         self.turn(ok=False, text="You've hit your limit")
         self.assertEqual((self.field("status"), self.field("agent")), ("revision", "error"))
         self.assertEqual(len(self.calls), 2)
+
+    def test_sin_cuota_la_tarea_espera_en_la_cola(self):
+        future = (datetime.datetime.now().astimezone() + datetime.timedelta(hours=2)).isoformat(timespec="seconds")
+        self.turn(ok=False, limited=True, resets_at=future, text="You've hit your limit", session="s-9")
+        self.assertEqual(self.field("agent"), "cola")
+        self.assertEqual(self.field("agent_wait"), future)
+        self.assertEqual(self.field("agent_session"), "s-9")
+        self.assertIn("límite", self.field("agent_notes"))
+        self.assertIsNone(self.a.scan(self.cfg, "cola"))   # hasta la renovación no se recoge
+        self.assertFalse(os.path.exists(os.environ["TABLERO_AGENTE_SIN_COLA"]))   # y el PC no se apaga
+        past = (datetime.datetime.now().astimezone() - datetime.timedelta(minutes=1)).isoformat(timespec="seconds")
+        self.put(agent_wait=past)
+        self.turn()
+        self.assertEqual(self.calls[-1]["session"], "s-9")
+        self.assertIsNone(self.field("agent_wait"))
+        self.assertEqual(self.field("agent"), "plan")
+
+    def test_reconocer_la_cuota_agotada_de_claude(self):
+        ev = lambda status, at=1893456000: {"type": "rate_limit_event", "rate_limit_info": {"status": status, "resetsAt": at}}
+        lim = self.a.limit_info
+        ok, at = lim([ev("rejected")], {"is_error": True}, "")
+        self.assertTrue(ok)
+        self.assertTrue(at.startswith("2030-01-01"))
+        self.assertEqual(lim([], {"is_error": True}, "You've hit your limit · resets 3pm"), (True, None))
+        self.assertEqual(lim([ev("allowed")], {"is_error": False}, "Hecho."), (False, None))
+        self.assertEqual(lim([ev("rejected"), ev("allowed")], {"is_error": True}, "otro fallo"), (False, None))
+        self.assertEqual(lim([], {"is_error": False}, "Explico qué es «hit your limit» en una API"), (False, None))
+
+    def test_run_claude_devuelve_limited(self):
+        import importlib.util as iu
+        spec = iu.spec_from_file_location("agente2", AGENTE)
+        m = iu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        out = "\n".join(json.dumps(e) for e in [
+            {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1893456000}},
+            {"type": "result", "is_error": True, "result": "You've hit your limit", "session_id": "s-3"}])
+        m.run_until_result = lambda *a, **k: m.ClaudeRun(out, "", 1)
+        m.claude_env = lambda cfg: {}
+        r = m.run_claude({**m.DEFAULTS, "claude": "claude", "workdir": self.t}, self.t, "hola")
+        self.assertTrue(r["limited"])
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["session"], "s-3")
+        self.assertTrue(r["resets_at"].startswith("2030-01-01"))
 
     def test_conversacion_perdida(self):
         self.turn()

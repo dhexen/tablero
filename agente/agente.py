@@ -663,7 +663,7 @@ def current_block(d, default, tid):
 # Campos de la tarea que son del tablero y del agente, no de la petición: Claude no los ve (como en VS Code, donde
 # solo le llega lo que pides). Los informes anteriores (agent_notes) ya están en su conversación si la retoma.
 INTERNAL_FIELDS = ("agent", "agent_notes", "agent_session", "agent_branch", "agent_cost", "agent_tokens", "agent_model",
-                   "agent_subtasks", "agent_stop", "agent_request", "pr", "pr_otros", "model", "review", "updated", "status")
+                   "agent_subtasks", "agent_stop", "agent_request", "agent_wait", "pr", "pr_otros", "model", "review", "updated", "status")
 
 
 def for_claude(block):
@@ -716,6 +716,49 @@ def rate_limits(events):
         elif info.get("rateLimitType") and info.get("utilization") is not None:
             limits = {**(limits or {}), info["rateLimitType"]: info}
     return limits
+
+
+LIMIT_TEXT = re.compile(r"hit your (?:usage )?limit|usage limit reached|limit reached", re.I)
+
+
+def limit_info(events, data, text):
+    """¿Se ha acabado la cuota de la suscripción? Devuelve (agotada, resets_at ISO o None): lo dice un
+    rate_limit_event con estado «rejected» o el texto «You've hit your limit» del resultado."""
+    resets, rejected = None, False
+    for e in events:
+        info = e.get("rate_limit_info") if e.get("type") == "rate_limit_event" else None
+        if not isinstance(info, dict):
+            continue
+        if str(info.get("status") or "").lower() == "rejected":
+            rejected = True
+            resets = info.get("resetsAt") or resets
+        elif str(info.get("status") or "").lower() == "allowed":
+            rejected, resets = False, None   # un aviso posterior dice que ya hay cuota
+    said = bool(data.get("is_error")) and bool(LIMIT_TEXT.search(text))
+    if not (rejected and data.get("is_error")) and not said:
+        return False, None
+    if resets is None:
+        for e in events:
+            info = e.get("rate_limit_info") if e.get("type") == "rate_limit_event" else None
+            if isinstance(info, dict) and info.get("resetsAt") and str(info.get("status") or "").lower() == "rejected":
+                resets = info["resetsAt"]
+    try:
+        n = float(resets)
+        n = n / 1000 if n > 1e11 else n   # segundos o milisegundos desde 1970
+        return True, datetime.datetime.fromtimestamp(n).astimezone().isoformat(timespec="seconds")
+    except (TypeError, ValueError):
+        return True, None
+
+
+def still_waiting(until):
+    """¿Falta aún para la hora (ISO) en que se renueva la cuota?"""
+    try:
+        t = datetime.datetime.fromisoformat(str(until))
+    except (TypeError, ValueError):
+        return False
+    if t.tzinfo is None:
+        t = t.astimezone()
+    return t > datetime.datetime.now().astimezone()
 
 
 class ClaudeRun:
@@ -1128,6 +1171,12 @@ def run_claude(cfg, d, prompt, session=None, model=None, plan=False):
         if plans and plans[-1].strip() not in text:
             text = (plans[-1].strip() + "\n\n" + text).strip()
     errors = " ".join(str(x) for x in (data.get("errors") or []) if x).strip()
+    limited, resets_at = limit_info(events, data, text or errors)
+    if limited:   # cuota agotada: no es un fallo, quien llama espera a la renovación
+        return {"ok": False, "limited": True, "resets_at": resets_at, "session": data.get("session_id") or session,
+                "text": text or errors or "Claude ha llegado al límite de uso.",
+                "cost": float(data.get("total_cost_usd") or 0), "tokens": tokens, "out": out, "cache": cache,
+                "limits": limits}
     if not text and (errors or data.get("startup_failure_reason")):   # p. ej. --resume de una sesión que ya no está
         lost = data.get("startup_failure_reason") == "resume_target_not_found" or "no conversation found" in errors.lower()
         return {"ok": False, "lost_session": lost, "session": data.get("session_id") or session,
@@ -1955,6 +2004,34 @@ def finish_plan(cfg, repo, d, default, tid, title, ok, report, use, model, sessi
            f"{repo.split('/')[1]}: {title}\n\n{first_lines(report)}", kind="ok" if ok else "error", task=(repo, tid))
 
 
+def wait_for_quota(cfg, repo, d, default, base, branch, tid, title, plan, use, model, session, r, request):
+    """Claude se ha quedado sin cuota: la tarea no falla, sigue en la cola con `agent_wait` (hora de renovación) y el
+    agente no la recoge hasta entonces. Se guarda el avance y la conversación para seguir donde se quedó."""
+    until = r.get("resets_at")
+    if not until:   # sin hora de renovación, se prueba de nuevo pasado un rato
+        until = (datetime.datetime.now().astimezone()
+                 + datetime.timedelta(minutes=int(cfg.get("limit_retry_minutes") or 30))).isoformat(timespec="seconds")
+    when = until[11:16] if len(until) >= 16 else until
+    if str(until)[:10] != today():
+        when = f"{until[8:10]}/{until[5:7]} {when}"
+    log(f"{repo} {tid}: sin cuota de Claude; espera hasta {until}")
+    try:
+        if branch and not plan and save_branch(d, base, tid, "avance antes del límite", branch):
+            git(d, "push", "-q", "-u", "origin", branch, check=False)
+    except Exception as e:
+        log(f"No he podido guardar el avance en la rama: {e}")
+    stamp = datetime.datetime.now().strftime("%d/%m %H:%M")
+    note = f"{stamp} · Claude ha llegado al límite de uso. La tarea sigue en la cola y se reanudará sola a partir de las {when}."
+    commit_board(d, default, tid,
+                 lambda text: {"agent": "cola", "agent_wait": until, "agent_session": session, "agent_stop": None,
+                               "agent_request": request or None, "updated": today(),
+                               **({} if plan else {"agent_branch": branch}), **usage_fields(text, tid, use),
+                               "agent_notes": with_history(text, tid, note)},
+                 f"Agente: {tid} espera la cuota")
+    notify(cfg, f"{tid} · sin cuota de Claude", f"{repo.split('/')[1]}: {title}\n\nSe reanuda a partir de las {when}.",
+           kind="error", task=(repo, tid))
+
+
 def process(cfg, repo, d, default, tid, block_text, title, fields):
     """Un turno de la conversación de la tarea. En «pendiente», Claude solo prepara el plan (modo plan, sin rama ni
     cambios); en «en curso», trabaja en su rama. Cuando Claude para, le toca al usuario."""
@@ -1970,7 +2047,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             log(f"{repo} {tid}: no he podido mirar su pull request: {e}")
     phase = "prepara el plan" if plan else "trabajando"
     log(f"{repo} {tid}: {phase} «{title}»" + (" (sigue su conversación)" if session else ""))
-    commit_board(d, default, tid, {"agent": "trabajando", "agent_stop": None, "updated": today()},
+    commit_board(d, default, tid, {"agent": "trabajando", "agent_stop": None, "agent_wait": None, "updated": today()},
                  f"Agente: {'plan de' if plan else 'trabajo en'} {tid}")
     CURRENT.task = (repo, default, tid)
     CURRENT.steps = []
@@ -2077,6 +2154,9 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             r = run_claude(cfg, d, whole, model=model, plan=plan)
         add_usage(use, r)
         session = r["session"] or session
+        if r.get("limited"):
+            wait_for_quota(cfg, repo, d, default, base, branch, tid, title, plan, use, model, session, r, request)
+            return
         log(f"{repo} {tid}: Claude terminó ({'bien' if r['ok'] else 'con error'})")
         report = r["text"] or "Claude terminó sin decir nada."
         if plan:
@@ -2148,7 +2228,10 @@ def scan(cfg, wanted, skip=()):
                     block = "\n".join(l[b["F"] - 2:] for l in lines[b["start"]:b["end"]])
                     fields = {k: get_field(lines, b, k)
                               for k in ("agent_session", "agent_branch", "agent_model", "model", "agent_request", "pr", "pr_otros", "status",
-                                        "agent_merge", "agent_subtasks")}
+                                        "agent_merge", "agent_subtasks", "agent_wait")}
+                    if wanted == "cola" and still_waiting(fields["agent_wait"]):
+                        complete = False   # espera la cuota: que el PC no se apague antes de la renovación
+                        continue
                     hit = repo, d, default, b["id"], block, get_field(lines, b, "title") or b["id"], fields
                     if (fields["status"] or "").lower() != "pendiente":
                         return hit
