@@ -170,7 +170,7 @@ tasks:
     title: "Consumo de OpenAI"
     description: "Tenemos el consumo semanal y diario de claude, estaría bien poner también lo mismo para OpenAI"
     status: pendiente
-    agent: plan
+    agent: cola
     created: 2026-12-12
     updated: 2026-12-12
     agent_session: "6e903863-86ff-4ebb-ba01-1f9e10ee4400"
@@ -179,6 +179,7 @@ tasks:
     agent_cost: 0.5823
     agent_tokens: 459165
     agent_subtasks: "true"
+    agent_request: "me refiero a la suscripción de chatgpt/codex si"
     subtasks:
       - title: "Leer el uso de Codex en el agente"
         status: pendiente
