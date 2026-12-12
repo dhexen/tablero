@@ -154,7 +154,7 @@ tasks:
         notes: "Escribir run_codex(cfg, d, prompt, session, model, plan) con el mismo resultado que run_claude (ok, text, session, cost, tokens, limits, limited, resets_at) usando `codex exec --json` / `codex exec resume`, con sandbox read-only en modo plan y sin pedir permisos al trabajar. Config nueva en DEFAULTS y config.ejemplo.json: \"codex\": \"codex\", \"codex_args\", y equivalencia de modelos en models.codex. Pruebas con un codex simulado a partir de la salida guardada en la subtarea 1."
         result: "Ya está `run_codex(cfg, d, prompt, session, model, plan)` en `agente/agente.py`. Pasan las 32 pruebas de `tests/` y pyflakes no avisa de nada. No he ejecutado `npm test`, porque no he tocado `index.html`. Está comprometido como `c652e4f`. Lo que hace: - Lanzamiento: con una sesión nueva lanza `codex"
       - title: "Elegir herramienta y hacer el relevo"
-        status: pendiente
+        status: en_curso
         notes: "Config \"engines\": [\"claude\",\"codex\"] (sin codex, se queda como ahora). Campo de tarea agent_engine para saber de quién es agent_session (añadirlo a INTERNAL_FIELDS). Si la herramienta de la tarea no tiene cuota se usa la siguiente; al cambiar de herramienta se empieza una conversación nueva con un prompt de traspaso (tarea, plan, agent_notes, git log de la rama, agent_request). Un `model` fijado en la tarea manda y no se cambia de herramienta. Si las dos están agotadas, esperar a la renovación más próxima. Vale para planes, trabajo, subtareas, revisión y fusión. Pruebas de los casos principales."
       - title: "Uso de los dos en el tablero"
         status: pendiente
