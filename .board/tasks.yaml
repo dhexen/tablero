@@ -126,3 +126,10 @@ tasks:
       - title: "Prueba real en el mini PC"
         status: pendiente
         notes: "Tarea de 3 subtareas en dhexen/test; revisar ficha, commits, gasto y journalctl; pyflakes y las dos suites."
+  - id: T-034
+    title: "Uso de codex"
+    description: "Estoy pensando en hacer una suscripcion a openAI también para usar su codex code ya que la suscripción de claude se queda pequeña y me parece muy caro pagar el siguiente de 100€.\n\nMi pregunta es, podrían convivir los dos modelos y cuando se acabe la cuota de uno ya sea por las 5h o la semanal, usar el otro modelo?\n\nComo funcionaria?"
+    status: pendiente
+    agent: cola
+    created: 2026-12-12
+    updated: 2026-12-12
