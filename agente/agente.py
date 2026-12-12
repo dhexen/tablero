@@ -46,6 +46,11 @@ DEFAULTS = {
     "open_vscode": True,
     "claude": "claude",
     "claude_args": ["--dangerously-skip-permissions"],
+    # Codex CLI (T-034), el relevo de Claude cuando se acaba su cuota. `codex` puede ser la ruta completa (si no
+    # está en el PATH del servicio se busca en mise). Los `codex_args` van antes de «exec»; por defecto, que lea CLAUDE.md.
+    "codex": "codex",
+    "codex_args": ["-c", 'project_doc_fallback_filenames=["CLAUDE.md"]'],
+    "codex_sandbox": "workspace-write",   # al trabajar; en modo plan siempre read-only
     "code": "code",
     "ntfy_topic": "",            # opcional: aviso al móvil vía https://ntfy.sh/<tema>
     "self_update": True,         # hace git pull del repo tablero y se reinicia si hay versión nueva
@@ -58,7 +63,10 @@ DEFAULTS = {
     # los planes van con `plan` (con «opusplan», Opus), cada subtarea de un plan aprobado con `work`, y el resto con el
     # `model` del .claude/settings.json del proyecto o, si no tiene, con `default`.
     "models": {"default": "opusplan", "plan": "opusplan", "work": "sonnet",
-               "allowed": ["haiku", "sonnet", "opus", "opusplan"], "review": "sonnet"},
+               "allowed": ["haiku", "sonnet", "opus", "opusplan"], "review": "sonnet",
+               # Qué modelo de Codex hace de cada uno de Claude (sin entrada: el de Codex por defecto)
+               "codex": {"haiku": "gpt-5.6-luna", "sonnet": "gpt-5.6-terra", "opus": "gpt-5.6-sol",
+                         "opusplan": "gpt-5.6-sol"}},
     "max_subtasks": 10,          # un plan con más subtareas que estas no se divide
     # Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente). No hay lista de órdenes bloqueadas:
     # Claude puede hacer lo mismo que en VS Code. "claude_github": true le da además tus credenciales de GitHub.
@@ -1193,6 +1201,156 @@ def run_claude(cfg, d, prompt, session=None, model=None, plan=False):
             "session": data.get("session_id") or session,
             "cost": float(data.get("total_cost_usd") or 0), "tokens": tokens, "out": out, "cache": cache,
             "limits": limits}
+
+
+def codex_bin(cfg):
+    """Ruta de Codex: la de la config si está en el PATH; si no (el servicio no ve el PATH de mise), la última
+    instalación de node de mise."""
+    c = cfg.get("codex") or "codex"
+    if shutil.which(c):
+        return c
+    found = sorted(glob.glob(os.path.expanduser("~/.local/share/mise/installs/node/*/bin/codex")))
+    return found[-1] if found else c
+
+
+def codex_model(cfg, model):
+    """Modelo de Codex equivalente al de Claude `model`; «codex/xxx» es el modelo xxx tal cual; None = el suyo."""
+    model = str(model or "")
+    if model.startswith("codex/"):
+        return model[6:] or None
+    return ((cfg.get("models") or {}).get("codex") or {}).get(model) or None
+
+
+def codex_limits(session):
+    """Uso de la suscripción de Codex: el último `token_count` del fichero de sesión (--json no lo emite).
+    {"five_hour": {...}, "seven_day": {...}} con utilization (%) y resets_at (epoch), o None."""
+    if not session:
+        return None
+    home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    files = glob.glob(os.path.join(home, "sessions", "*", "*", "*", f"rollout-*{session}.jsonl"))
+    rl = None
+    for f in files[:1]:
+        try:
+            with open(f, encoding="utf-8") as fh:
+                for line in fh:
+                    if '"token_count"' in line:
+                        try:
+                            x = (json.loads(line).get("payload") or {}).get("rate_limits")
+                        except ValueError:
+                            continue
+                        rl = x or rl
+        except OSError:
+            pass
+    if not isinstance(rl, dict):
+        return None
+    out = {}
+    for src, dst in (("primary", "five_hour"), ("secondary", "seven_day")):
+        w = rl.get(src)
+        if isinstance(w, dict):
+            out[dst] = {"utilization": w.get("used_percent"), "resets_at": w.get("resets_at"),
+                        "window_minutes": w.get("window_minutes")}
+    return out or None
+
+
+CODEX_LIMIT_TEXT = re.compile(r"usage limit", re.I)
+CODEX_RETRY_AT = re.compile(r"try again at (\d{1,2}):(\d{2})\s*([AP]M)?", re.I)
+
+
+def codex_event_message(e):
+    return str(e.get("message") or (e.get("error") or {}).get("message") or "")
+
+
+def codex_limit_info(events, limits):
+    """¿Se ha acabado la cuota de Codex? Lo dice un `error`/`turn.failed` con «You've hit your usage limit…».
+    Devuelve (agotada, resets_at ISO o None): la hora sale del propio texto («try again at 3:42 PM») o, si no,
+    de la ventana llena que informa el fichero de sesión."""
+    msg = next((codex_event_message(e) for e in reversed(events) if e.get("type") in ("error", "turn.failed")
+                and CODEX_LIMIT_TEXT.search(codex_event_message(e))), None)
+    if msg is None:
+        return False, None
+    now = datetime.datetime.now().astimezone()
+    m = CODEX_RETRY_AT.search(msg)
+    if m:
+        h, mi, ap = int(m.group(1)), int(m.group(2)), (m.group(3) or "").upper()
+        if ap:
+            h = h % 12 + (12 if ap == "PM" else 0)
+        if h < 24 and mi < 60:
+            t = now.replace(hour=h, minute=mi, second=0, microsecond=0)
+            if t <= now:
+                t += datetime.timedelta(days=1)
+            return True, t.isoformat(timespec="seconds")
+    ends = [w["resets_at"] for w in (limits or {}).values()
+            if isinstance(w, dict) and w.get("resets_at") and (w.get("utilization") or 0) >= 100]
+    if ends:
+        return True, datetime.datetime.fromtimestamp(min(ends)).astimezone().isoformat(timespec="seconds")
+    return True, None
+
+
+def run_codex(cfg, d, prompt, session=None, model=None, plan=False):
+    """Como run_claude, pero con Codex CLI (`codex exec --json` / `codex exec resume`). Mismo resultado:
+    {ok, text, session, cost, tokens, out, cache, limits} (+ limited y resets_at si se acabó la cuota).
+    Con `plan`, sandbox de solo lectura; si no, sin pedir permisos y con el sandbox de `codex_sandbox`.
+    Codex no informa del coste en dinero (cost = 0)."""
+    sandbox = "read-only" if plan else cfg.get("codex_sandbox") or "workspace-write"
+    exe = codex_bin(cfg)
+    args = [exe, *cfg.get("codex_args", []), "-c", 'approval_policy="never"']
+    cm = codex_model(cfg, model)
+    if session:   # `resume` no acepta -s ni -C: el sandbox va por configuración
+        args += ["exec", "resume", "--json", "--skip-git-repo-check", "-c", f'sandbox_mode="{sandbox}"']
+        args += (["-m", cm] if cm else []) + [session, prompt]
+    else:
+        args += ["exec", "--json", "--skip-git-repo-check", "-s", sandbox] + (["-m", cm] if cm else []) + [prompt]
+    env = claude_env(cfg)
+    if os.path.isabs(exe):
+        env["PATH"] = os.path.dirname(exe) + os.pathsep + env.get("PATH", "")
+    task = getattr(CURRENT, "task", None)
+    if task and session:
+        live_set(task[0], task[2], sesion=session)
+
+    def on_event(e):
+        if task and e.get("type") == "thread.started" and e.get("thread_id"):
+            live_set(task[0], task[2], sesion=e["thread_id"])
+    p = run_until_result(args, d, int(cfg["timeout_minutes"]) * 60, env, on_event=on_event,
+                         should_stop=(lambda: stop_requested(*task)) if task else None)
+    events = []
+    for line in (p.stdout or "").splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict):
+                events.append(e)
+    sid = next((e["thread_id"] for e in events if e.get("type") == "thread.started" and e.get("thread_id")), session)
+    if p.timed_out:
+        return {"ok": False, "text": f"Codex no terminó en {cfg['timeout_minutes']} minutos y lo he parado.",
+                "session": sid}
+    if p.stopped:
+        return {"ok": False, "stopped": True, "text": "La has parado desde el tablero.", "session": sid}
+    msgs = [e["item"] for e in events if e.get("type") == "item.completed"
+            and (e.get("item") or {}).get("type") == "agent_message" and (e["item"].get("text") or "").strip()]
+    final = [m for m in msgs if m.get("phase") == "final_answer"] or msgs
+    text = str(final[-1]["text"]).strip() if final else ""
+    done = [e.get("usage") or {} for e in events if e.get("type") == "turn.completed"]
+    n = lambda k: sum(int(u.get(k) or 0) for u in done)
+    tokens, out, cache = n("input_tokens") + n("output_tokens"), n("output_tokens"), n("cached_input_tokens")
+    limits = codex_limits(sid)
+    base = {"session": sid, "cost": 0.0, "tokens": tokens, "out": out, "cache": cache, "limits": limits}
+    limited, resets_at = codex_limit_info(events, limits)
+    if limited:   # cuota agotada: no es un fallo, quien llama espera a la renovación
+        return {**base, "ok": False, "limited": True, "resets_at": resets_at,
+                "text": text or "Codex ha llegado al límite de uso."}
+    if not done:
+        err = next((codex_event_message(e) for e in reversed(events) if e.get("type") in ("error", "turn.failed")),
+                   "") or (p.stderr or "").strip()[-1500:]
+        lost = bool(session) and "no session" in err.lower()
+        return {**base, "ok": False, "lost_session": lost,
+                "text": f"Codex terminó con código {p.returncode} sin acabar el turno:\n{err}".strip()}
+    if not text:
+        return {**base, "ok": False, "text": "Codex terminó sin decir nada: puede que se cortara a mitad. Reintenta "
+                "donde se quedó para que siga."}
+    return {**base, "ok": p.returncode == 0 or p.lingered, "text": text}
 
 
 USAGE_STATE = {"published": 0.0}

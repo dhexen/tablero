@@ -406,6 +406,75 @@ class Agente(unittest.TestCase):
         self.assertEqual(r["session"], "s-3")
         self.assertTrue(r["resets_at"].startswith("2030-01-01"))
 
+    def _codex(self, fixture, code=0):
+        """Un `codex` simulado: guarda sus argumentos y escribe la salida real guardada en tests/fixtures."""
+        import stat
+        b = os.path.join(self.t, "bin")
+        os.makedirs(b, exist_ok=True)
+        fx = os.path.join(os.path.dirname(AGENTE), "..", "tests", "fixtures", fixture)
+        exe = os.path.join(b, "codex")
+        with open(exe, "w") as f:
+            f.write(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {b}/args\ncat {fx}\nexit {code}\n")
+        os.chmod(exe, os.stat(exe).st_mode | stat.S_IEXEC)
+        spec = importlib.util.spec_from_file_location("agente3", AGENTE)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        m.claude_env = lambda cfg: {"PATH": os.environ["PATH"]}
+        os.environ["CODEX_HOME"] = os.path.join(self.t, "nada")
+        return m, {**m.DEFAULTS, "codex": exe, "workdir": self.t}, b
+
+    def test_run_codex_sesion_nueva_en_modo_plan(self):
+        m, cfg, b = self._codex("codex_exec_nueva.jsonl")
+        r = m.run_codex(cfg, self.t, "haz el plan", model="sonnet", plan=True)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["session"], "01a26b61-434b-75e3-97c4-06698c953cbd")
+        self.assertTrue(r["text"].rstrip().endswith("SUBTAREA HECHA"))
+        self.assertEqual((r["tokens"], r["out"], r["cache"], r["cost"]), (24097, 98, 21248, 0.0))
+        args = open(os.path.join(b, "args")).read().split("\n")
+        self.assertEqual(args[args.index("-s") + 1], "read-only")
+        self.assertIn('approval_policy="never"', args)
+        self.assertEqual(args[args.index("-m") + 1], "gpt-5.6-terra")
+        self.assertLess(args.index("-s"), args.index("exec") + 4)
+        self.assertEqual(args[-2], "haz el plan")
+
+    def test_run_codex_trabaja_y_sigue_la_sesion(self):
+        m, cfg, b = self._codex("codex_exec_resume.jsonl")
+        r = m.run_codex(cfg, self.t, "sigue", session="01a26b61-434b-75e3-97c4-06698c953cbd")
+        self.assertTrue(r["ok"])
+        args = open(os.path.join(b, "args")).read().split("\n")
+        self.assertEqual(args[args.index("exec") + 1], "resume")
+        self.assertNotIn("-s", args)
+        self.assertIn('sandbox_mode="workspace-write"', args)
+        self.assertNotIn("-m", args)
+        self.assertEqual(args[-3:-1], ["01a26b61-434b-75e3-97c4-06698c953cbd", "sigue"])
+
+    def test_run_codex_cuota_agotada(self):
+        m, cfg, b = self._codex("codex_exec_limite.jsonl", code=1)
+        r = m.run_codex(cfg, self.t, "hola")
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["limited"])
+        self.assertRegex(r["resets_at"], r"T15:42:00")
+
+    def test_run_codex_sin_turno_es_un_fallo(self):
+        m, cfg, b = self._codex("README.md", code=1)
+        r = m.run_codex(cfg, self.t, "hola")
+        self.assertFalse(r["ok"])
+        self.assertFalse(r.get("limited"))
+
+    def test_modelos_y_limites_de_codex(self):
+        m, cfg, b = self._codex("codex_exec_nueva.jsonl")
+        self.assertEqual(m.codex_model(cfg, "opus"), "gpt-5.6-sol")
+        self.assertEqual(m.codex_model(cfg, "codex/otro"), "otro")
+        self.assertIsNone(m.codex_model(cfg, None))
+        d = os.path.join(self.t, "nada", "sessions", "2026", "12", "12")
+        os.makedirs(d)
+        fx = os.path.join(os.path.dirname(AGENTE), "..", "tests", "fixtures", "codex_rate_limits.json")
+        with open(os.path.join(d, "rollout-x-abc.jsonl"), "w") as f:
+            f.write(json.dumps({"payload": {"type": "token_count", "rate_limits": json.load(open(fx))}}) + "\n")
+        lim = m.codex_limits("abc")
+        self.assertEqual(lim["five_hour"]["window_minutes"], 300)
+        self.assertEqual(lim["seven_day"]["resets_at"], 1797701738)
+
     def test_conversacion_perdida(self):
         self.turn()
         self.put(status="en_curso", agent="cola", agent_request="Venga")
