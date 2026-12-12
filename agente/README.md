@@ -33,7 +33,7 @@ Si falta alguna, el agente no falla: empieza una conversación nueva con la peti
 ## Modelos
 
 - Los planes van con `models.plan` (`opusplan`: Opus) y cada subtarea de un plan aprobado con `models.work` (`sonnet`). Lo demás, con el `model` del `.claude/settings.json` del proyecto (rama base) o, si no tiene, con `models.default`.
-- **Subtareas.** Si el plan se puede partir, aparecen en la ficha: corrígelas y pulsa «Adelante». El PC las hace de una en una, cada una en una conversación nueva y con su commit; si una pregunta o falla, se para ahí y sigue al contestar. Cada subtarea recibe la tarea, la lista y lo contestado, no el plan: por eso cada línea debe bastarse sola, y la última del plan es «Comprobar la tarea entera». Con más de `max_subtasks` (10) no se divide.
+- **Subtareas.** Si el plan se puede partir, aparecen en la ficha: corrígelas y pulsa «Adelante». El PC las hace de una en una, cada una en una conversación nueva y con su commit; si una pregunta o falla, se para ahí y sigue al contestar. Cada subtarea recibe la tarea, la lista y lo contestado, no el plan: por eso cada línea debe bastarse sola, y la última del plan es «Comprobar la tarea entera». A la última subtarea el agente además le exige comprobar la tarea entera (`git diff` contra la base, y la prueba de punta a punta si la hay) antes de la marca `SUBTAREA HECHA`. Con más de `max_subtasks` (10) no se divide.
 - Si en la ficha eliges un modelo a mano (campo `model`), ese la hace. El usado queda en `agent_model`.
 
 ## Día a día

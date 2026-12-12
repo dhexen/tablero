@@ -558,11 +558,15 @@ STEP = """
 
 Esta tarea tiene un plan aprobado, dividido en subtareas. Haz SOLO la subtarea {n} de {total}: «{title}».{detail}
 Las anteriores ya están hechas y guardadas en la rama (míralas con `git log --stat origin/{base}..HEAD` si lo necesitas).
-No adelantes las siguientes.{said}
+No adelantes las siguientes.{last}{said}
 
 Antes de acabar, comprueba tu cambio como diga el CLAUDE.md del proyecto y haz un commit (título «{tid} ({n}/{total}):
 …», salvo que el proyecto pida otro formato). Cuando la subtarea esté acabada y comprobada, termina tu mensaje con una
 línea que diga exactamente {done}. Si no puedes acabarla o tienes que preguntarme algo, no la pongas."""
+STEP_LAST = """
+Es la última: antes de poner {done}, comprueba la tarea entera (`git diff origin/{base}...HEAD`) contra lo que pide,
+como diga el CLAUDE.md del proyecto, incluida la prueba de punta a punta si la hay; si no puedes, explica por qué y no
+pongas la marca."""
 STEP_DONE = "SUBTAREA HECHA"
 
 HANDOFF = """
@@ -2259,8 +2263,9 @@ def step_prompt(text, tid, base, at, items):
     said = "\n\nLo que te he ido contestando en esta tarea:\n- " + "\n- ".join(said)[-2000:] if said else ""
     item = items[at]
     detail = f"\n{item['notes']}" if item.get("notes") else ""
+    last = STEP_LAST.format(base=base, done=STEP_DONE) if at + 1 == len(items) else ""
     return STEP.format(n=at + 1, total=len(items), title=item["title"], detail=detail, base=base, tid=tid,
-                       said=said, done=STEP_DONE)
+                       said=said, last=last, done=STEP_DONE)
 
 
 def step_done(text):
