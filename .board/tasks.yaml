@@ -10,7 +10,7 @@
 #     updated: 2026-12-05
 project: tablero
 description: "Tablero kanban que lee .board/tasks.yaml de todos los repos vía la API de GitHub"
-updated: 2026-12-11
+updated: 2026-12-12
 tasks:
   - id: T-028
     title: "Bloquear el paso a Hecho si fallan las comprobaciones"
@@ -54,3 +54,12 @@ tasks:
     pr: https://github.com/dhexen/tablero/pull/27
     created: 2026-12-11
     updated: 2026-12-11
+  - id: T-032
+    title: "Revisión con Sonnet como opción en cada tarea"
+    description: "Casilla en la tarea para que, al acabar el PC un cambio, Sonnet lo revise en una conversación nueva y apunte en el informe lo que vea mal, sin corregir nada."
+    why: "Desde T-029 nadie revisa el trabajo del PC antes que el usuario; se quiere poder pedirlo tarea a tarea sin gastar de más."
+    status: en_curso
+    priority: media
+    area: agente
+    created: 2026-12-12
+    updated: 2026-12-12
