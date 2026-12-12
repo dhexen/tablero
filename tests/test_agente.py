@@ -70,7 +70,7 @@ class Agente(unittest.TestCase):
                 f.write("hola")
         if r.get("durante"):
             r["durante"]()
-        return {"ok": r.get("ok", True), "text": r.get("text", "Hecho."), "session": "s-1", "cost": r.get("cost", 0),
+        return {"ok": r.get("ok", True), "text": r.get("text", "Hecho."), "session": r.get("session", session or "s-1"), "cost": r.get("cost", 0),
                 "tokens": 0, "out": 0, "cache": 0, "limits": None, "lost_session": r.get("lost", False)}
 
     def board(self):
@@ -89,6 +89,138 @@ class Agente(unittest.TestCase):
         self.assertIsNotNone(hit, "no hay nada en cola")
         self.a.process(self.cfg, *hit)
         return self.calls[-1]
+
+    PLAN = """Cambiaré la portada.
+
+```subtareas
+- Poner el saludo | crear saludo.txt
+- Ponerlo en azul | crear azul.txt
+- Probarlo
+```"""
+
+    def subtasks(self, tid="T-001"):
+        return self.a.parse_subtasks(*self.a.task_in(self.board(), tid))
+
+    def states(self):
+        return [x["status"] for x in self.subtasks()]
+
+    def approve(self):
+        self.turn(text=self.PLAN, session="s-plan")
+        self.put(status="en_curso", agent="cola")
+
+    def step(self, n, **answer):
+        return self.turn(**{"text": f"Paso {n} listo.\n\nSUBTAREA HECHA", "escribe": f"paso{n}.txt",
+                            "session": f"s-{n}", **answer})
+
+    def test_leer_las_subtareas_del_plan(self):
+        read = lambda body, limit=10: self.a.parse_plan_steps(f"Plan\n\n```subtareas\n{body}\n```\n", limit)
+        self.assertEqual(read("- Uno | a | b\n\n- Dos"),
+                         [{"title": "Uno", "status": "pendiente", "notes": "a | b"}, {"title": "Dos", "status": "pendiente"}])
+        self.assertIsNone(self.a.parse_plan_steps("Un plan sin bloque", 10))
+        self.assertIsNone(read("- Uno\ny además otra cosa"))
+        self.assertIsNone(read("- Uno\n- Dos\n- Tres", 2))
+
+    def test_subtareas_de_una_en_una_en_conversaciones_nuevas(self):
+        self.approve()
+        self.assertEqual((self.states(), self.field("agent_subtasks")), (["pendiente"] * 3, "true"))
+        c = self.step(1, cost=1)
+        self.assertEqual((c["session"], c["model"], c["plan"]), (None, "sonnet", False))
+        for text in ("subtarea 1 de 3: «Poner el saludo»", "crear saludo.txt", "Cambiaré la portada.", "Que la web salude"):
+            self.assertIn(text, c["prompt"])
+        self.assertEqual(self.states(), ["hecho", "pendiente", "pendiente"])
+        self.assertEqual((self.field("status"), self.field("agent"), self.field("agent_session"), self.field("pr")),
+                         ("en_curso", "cola", None, None))
+        c = self.step(2, cost=2)
+        self.assertEqual((c["session"], c["branch"]), (None, "agente/t-001-poner-un-saludo"))
+        self.assertIn("subtarea 2 de 3", c["prompt"])
+        self.step(3, cost=3)
+        self.assertEqual((self.states(), self.field("status"), self.field("agent")), (["hecho"] * 3, "revision", "hecho"))
+        self.assertTrue(self.field("pr").endswith("/pull/1"))
+        self.assertIn("Hechas las 3 subtareas", self.field("agent_notes"))
+        self.assertNotIn("SUBTAREA HECHA\n", self.field("agent_notes").split("Paso 1 listo.")[1])
+        self.assertEqual(float(self.field("agent_cost")), 6)
+        tree = sh(self.remote, "ls-tree", "--name-only", self.field("agent_branch"))
+        for n in (1, 2, 3):
+            self.assertIn(f"paso{n}.txt", tree)
+        # Un aviso al empezar y otro al acabar, además del del plan.
+        self.assertEqual(len(self.notices), 3, self.notices)
+        # Pedir cambios después sigue la conversación de la última subtarea.
+        self.put(status="en_curso", agent="cola", agent_request="Más grande")
+        c = self.turn()
+        self.assertEqual((c["session"], c["prompt"]), ("s-3", "Más grande"))
+
+    def test_una_pregunta_para_en_esa_subtarea_y_la_respuesta_la_sigue(self):
+        self.approve()
+        self.step(1)
+        self.step(2, text="¿Azul claro u oscuro?")
+        self.assertEqual(self.states(), ["hecho", "en_curso", "pendiente"])
+        self.assertEqual((self.field("status"), self.field("agent"), self.field("agent_session")),
+                         ("revision", "hecho", "s-2"))
+        self.assertIn("Parada en la subtarea 2/3", self.field("agent_notes"))
+        self.put(status="en_curso", agent="cola", agent_request="Oscuro")
+        c = self.step(2, session="s-2")
+        self.assertEqual(c["session"], "s-2")
+        self.assertTrue(c["prompt"].startswith("Oscuro"))
+        c = self.step(3)
+        self.assertIsNone(c["session"])
+        self.assertIn("- Oscuro", c["prompt"])   # las respuestas llegan a las conversaciones siguientes
+        self.assertEqual(self.states(), ["hecho"] * 3)
+
+    def test_un_fallo_o_un_corte_deja_la_subtarea_en_curso(self):
+        self.approve()
+        self.step(1, ok=False, text="You've hit your limit")
+        self.assertEqual((self.states()[0], self.field("status"), self.field("agent")), ("en_curso", "revision", "error"))
+        # Reintentar donde se quedó; y si el PC se apaga a mitad, la subtarea se rehace en otra conversación.
+        self.put(status="en_curso", agent="trabajando", agent_session=None)
+        self.a.recover(self.cfg)
+        self.put(status="en_curso", agent="cola")
+        self.assertIsNone(self.step(1)["session"])
+        self.assertEqual(self.states(), ["hecho", "pendiente", "pendiente"])
+
+    def test_pararla_entre_subtareas(self):
+        self.approve()
+        self.step(1, durante=lambda: self.put(agent_stop="true"))
+        self.assertEqual(self.states(), ["hecho", "pendiente", "pendiente"])
+        self.assertEqual((self.field("status"), self.field("agent")), ("revision", "hecho"))
+        self.assertIn("La has parado: quedan 2", self.field("agent_notes"))
+        self.assertIsNone(self.a.scan(self.cfg, "cola"))
+
+    def test_las_subtareas_tuyas_no_se_tocan_ni_se_ejecutan(self):
+        mine = [{"title": "Decidir: color", "status": "pendiente"}]
+        self.put(subtasks=mine)
+        self.turn(text=self.PLAN)
+        self.assertEqual(self.subtasks(), mine)
+        self.assertIsNone(self.field("agent_subtasks"))
+        self.assertIn("No he apuntado las subtareas", self.field("agent_notes"))
+        self.put(status="en_curso", agent="cola")
+        c = self.turn()
+        self.assertTrue(c["prompt"].startswith(self.a.GO))
+        self.assertEqual((c["session"], self.field("status")), ("s-1", "revision"))
+
+    def test_rehacer_el_plan_cambia_o_quita_las_subtareas(self):
+        self.turn(text=self.PLAN)
+        self.put(agent="cola", agent_request="Solo una cosa")
+        self.turn(text="```subtareas\n- Solo el saludo\n```")
+        self.assertEqual([x["title"] for x in self.subtasks()], ["Solo el saludo"])
+        self.put(agent="cola", agent_request="Sin dividir")
+        self.turn(text="Es un cambio pequeño.")
+        self.assertEqual((self.subtasks(), self.field("agent_subtasks")), ([], None))
+
+    def test_el_modelo_de_la_tarea_manda_en_las_subtareas(self):
+        self.put(model="opus")
+        self.approve()
+        self.assertEqual(self.step(1)["model"], "opus")
+
+    def test_la_revision_mira_todas_las_subtareas_al_final(self):
+        self.put(review="true")
+        self.turn(text="```subtareas\n- Uno\n- Dos\n```")
+        self.put(status="en_curso", agent="cola")
+        self.step(1)
+        self.assertEqual(len(self.calls), 2)   # entre subtareas no se revisa
+        self.answers = [{"text": "Listo.\n**SUBTAREA HECHA**", "escribe": "dos.txt"}, {"text": "Sin problemas"}]
+        self.a.process(self.cfg, *self.a.scan(self.cfg, "cola"))
+        self.assertIn("Eres quien REVISA", self.calls[-1]["prompt"])
+        self.assertIn("**Revisión (Sonnet)**", self.field("agent_notes"))
 
     def test_revision_con_sonnet(self):
         # Con la casilla marcada: tras el trabajo, otra conversación lo revisa y lo que toque se descarta.

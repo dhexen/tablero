@@ -19,6 +19,6 @@
   "claude_args": ["--dangerously-skip-permissions"],
   "code": "code",
   "ntfy_topic": "",
-  "models": {"default": "opusplan", "allowed": ["haiku", "sonnet", "opus", "opusplan"], "review": "sonnet"},
+  "models": {"default": "opusplan", "plan": "opusplan", "work": "sonnet", "allowed": ["haiku", "sonnet", "opus", "opusplan"], "review": "sonnet"},
   "self_update": true
 }

@@ -1031,8 +1031,8 @@ function mergeOptions(repo, id, e) {
 
 /* Manda la tarea al PC: en «pendiente» prepara el plan; en «en curso» la hace. Sigue la conversación que tenga, con lo
    que se le conteste (`request`); con `fresh` empieza otra. `to` cambia de estado (si no, pendiente sigue en pendiente
-   y el resto pasa a en curso). */
-async function queueTask(repo, id, { request, prepared, fresh, to, merge } = {}) {
+   y el resto pasa a en curso). `subtasks` es la lista del plan tal como la has dejado al aprobarlo. */
+async function queueTask(repo, id, { request, prepared, fresh, to, merge, subtasks } = {}) {
   let uploaded = null;
   for (let attempt = 1; ; attempt++) {
     const { sha, text } = await fetchBoardFile(repo, config.token);
@@ -1041,6 +1041,9 @@ async function queueTask(repo, id, { request, prepared, fresh, to, merge } = {})
     if (!t) throw new Error(`La tarea ${id} ya no está en ${repo}.`);
     const changes = { status: to || (normStatus(t.status) === "pendiente" ? "pendiente" : "en_curso"), agent: "cola", agent_stop: null, agent_merge: merge ? true : null, updated: todayISO() };
     if (fresh) Object.assign(changes, { agent_session: null, agent_branch: null, agent_request: null });
+    if (fresh && fold(t.agent_subtasks) === "true" && Array.isArray(t.subtasks))   // de cero: también las subtareas
+      changes.subtasks = t.subtasks.map(({ result, ...s }) => ({ ...s, status: "pendiente" }));
+    if (subtasks) Object.assign(changes, { subtasks, agent_subtasks: subtasks.length ? "true" : null });
     if (request) changes.agent_request = request;
     if (prepared && prepared.length) {
       if (!uploaded) uploaded = await uploadAttachments(repo, id, prepared, "respuesta");
@@ -1066,6 +1069,12 @@ async function doQueue(repo, id, opts) {
   } catch (e) { toast(e.message); }
 }
 
+/* Las subtareas del plan como texto para corregirlas: una por línea, «título | detalle». */
+const stepsToText = (subs) => subs.map((s) => (s.notes ? `${s.title} | ${s.notes.replace(/\s+/g, " ")}` : s.title)).join("\n");
+const textToSteps = (text) => text.split("\n").map((l) => l.trim().replace(/^- /, "")).filter(Boolean).map((l) => {
+  const [title, ...rest] = l.split("|"), notes = rest.join("|").trim();
+  return notes ? { title: title.trim(), status: "pendiente", notes } : { title: title.trim(), status: "pendiente" };
+}).filter((s) => s.title);
 /* Contestar a Claude: en «pendiente», sobre el plan; en «revisión», sobre lo que ha hecho. */
 function replyForm(t) {
   const planning = t.status === "pendiente";
@@ -1079,19 +1088,25 @@ function replyForm(t) {
     imgs.forEach((f, n) => dt.items.add(new File([f], `captura-${Date.now().toString(36)}${n}.${(f.type.split("/")[1] || "png").replace("jpeg", "jpg")}`, { type: f.type })));
     files.files = dt.files; e.preventDefault();
   });
+  const steps = planning && t.agentSubtasks && t.subtasks.length
+    ? h("textarea", { id: "steps", rows: String(Math.min(12, t.subtasks.length + 2)) }) : null;
+  if (steps) steps.value = stepsToText(t.subtasks);
   const send = async (opts, optional) => {
     const request = box.value.trim();
     if (!request && !optional) { err.textContent = "Escribe algo primero."; box.focus(); return; }
     let prepared; try { prepared = await prepareFiles(files.files); } catch (e) { err.textContent = e.message; return; }
     closeTask(); doQueue(t.repo, t.id, { ...opts, request, prepared });
   };
+  // Solo se guardan si las has cambiado: así no se toca nada que no hayas visto.
+  const go = () => send({ to: "en_curso", ...(steps && steps.value !== stepsToText(t.subtasks) ? { subtasks: textToSteps(steps.value) } : {}) }, true);
   return h("section", null, h("h3", null, planning ? "¿Qué te parece el plan?" : "Contestar o pedir cambios"),
     h("div", { class: "fail" },
       h("div", { class: "opt col" },
+        steps ? h("label", null, "Subtareas: el PC las hará de una en una. Una por línea, «título | qué hacer»; cambia, quita o añade lo que quieras. Si las borras todas, lo hará de una vez.", steps) : null,
         h("label", null, planning ? "La tarea sigue en pendiente hasta que digas que adelante." : "Sigue la misma conversación y la misma rama. La tarea vuelve a «En curso».", box),
         h("label", { class: "filepick" }, "Archivos (opcional, máx. 5 MB cada uno; también puedes pegar una captura)", files),
         h("div", { class: "opt" },
-          planning ? h("button", { class: "btn primary", type: "button", onclick: () => send({ to: "en_curso" }, true) }, "Adelante, hazlo") : null,
+          planning ? h("button", { class: "btn primary", type: "button", onclick: go }, "Adelante, hazlo") : null,
           h("button", { class: `btn${planning ? "" : " primary"}`, type: "button", onclick: () => send({}) }, planning ? "Contestar y rehacer el plan" : "Enviar"),
           planning ? null : h("button", { class: "btn", type: "button", onclick: () => {
             if (box.value.trim() && !confirm("Tienes texto sin enviar. ¿Dar el visto bueno de todas formas?")) return;
@@ -1222,6 +1237,7 @@ function parseBoard(text, repo) {
       model: MODELS.some((m) => m.key === fold(t.model)) ? fold(t.model) : "",
       agentModel: t.agent_model != null ? fold(t.agent_model) : "",
       review: t.review === true || fold(t.review) === "true",
+      agentSubtasks: t.agent_subtasks === true || fold(t.agent_subtasks) === "true",   // del plan: el PC las hace de una en una
       pr: t.pr != null ? String(t.pr) : "",
       prOthers: otherPRs(t.pr_otros),
       agentNotes: t.agent_notes != null ? String(t.agent_notes).trim() : "",
@@ -1531,6 +1547,8 @@ const AGENT_LABEL = { cola: ["en cola para el PC", ""], trabajando: ["el PC est�
 const PLAN_LABEL = { cola: ["en cola: preparará el plan", ""], trabajando: ["preparando el plan", "run"] };
 function agentPill(t) {
   if (t.agentMerge && (t.agent === "cola" || t.agent === "trabajando")) return h("span", { class: "pill agent run" }, t.agent === "cola" ? "en cola: se fusionará" : "fusionando");
+  const next = t.agentSubtasks && t.status === "en_curso" && t.agent === "cola" ? t.subtasks.findIndex((s) => s.status !== "hecho") : -1;
+  if (next >= 0) return h("span", { class: "pill agent" }, `en cola: subtarea ${next + 1}/${t.subtasks.length}`);
   const a = (t.status === "pendiente" && PLAN_LABEL[t.agent]) || AGENT_LABEL[t.agent];
   return a ? h("span", { class: `pill agent ${a[1]}` }, a[0]) : null;
 }
@@ -1878,7 +1896,8 @@ function errorOptions(t) {
     h("button", { class: `btn${primary ? " primary" : ""}`, type: "button", onclick }, label), h("small", null, help));
   return h("section", null, h("h3", null, t.status === "pendiente" ? "El PC no pudo preparar el plan: ¿cómo seguimos?" : "El PC no pudo terminar: ¿cómo seguimos?"),
     h("div", { class: "fail" },
-      t.agentSession ? opt("Reintentar donde se quedó", "Misma conversación de Claude y lo que ya llevaba hecho.", () => { closeTask(); doQueue(t.repo, t.id); }, true) : null,
+      t.agentSession || (t.agentSubtasks && t.status !== "pendiente")
+        ? opt("Reintentar donde se quedó", t.agentSession ? "Misma conversación de Claude y lo que ya llevaba hecho." : "Sigue por la subtarea en la que se quedó.", () => { closeTask(); doQueue(t.repo, t.id); }, true) : null,
       h("div", { class: "opt col" },
         h("label", null, "Reintentar con indicaciones", hint),
         h("button", { class: "btn", type: "button", onclick: () => { const v = hint.value.trim(); if (!v) { hint.focus(); return; } closeTask(); doQueue(t.repo, t.id, { request: v }); } },
