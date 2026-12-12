@@ -346,7 +346,7 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
   <div class="top">
     <h1>Tablero de proyectos</h1>
     <span class="meta" id="meta"></span>
-    <div class="usage" id="usage" aria-label="Uso de la suscripción de Claude"></div>
+    <div class="usage" id="usage" aria-label="Uso de las suscripciones de Claude y OpenAI"></div>
     <div class="actions" id="actions">
       <button class="btn primary" id="btn-new" type="button" title="Nueva tarea" aria-label="Nueva tarea"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">+ Nueva tarea</span></button>
       <button class="btn" id="btn-addproj" type="button" title="Añadir proyecto" aria-label="Añadir proyecto"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg><span class="lbl">+ Añadir proyecto</span></button>
@@ -1944,8 +1944,8 @@ function renderProblems() {
     h("h3", null, "Repos que no he podido leer bien"),
     h("ul", null, state.problems.map((p) => h("li", null, p.repo && h("code", null, p.repo), p.repo ? " — " : "", p.msg)))));
 }
-/* Uso de la suscripción de Claude (5 h y semanal): lo publica el agente del PC en uso.json, rama «uso» del
-   repo del tablero, tras cada tarea y cada hora. */
+/* Uso de las suscripciones de Claude y OpenAI (5 h y semanal): lo publica el agente del PC en uso.json, rama «uso»
+   del repo del tablero, tras cada tarea y cada hora. */
 function usageRepo() { return (config.repos || []).find((r) => r.split("/")[1] === "tablero") || null; }
 async function loadUsage() {
   const repo = usageRepo();
@@ -2140,10 +2140,19 @@ function renderUsage() {
   };
   const updated = u.updated ? new Date(u.updated) : null;
   const cx = u.codex && typeof u.codex === "object" ? u.codex : null;   // Codex (OpenAI), aparte de Claude
-  box.append(h("span", { class: "ut" }, "Claude"), win("five_hour", "5 h"), win("seven_day", "semana"),
+  box.append(...[h("span", { class: "ut" }, "Claude"), win("five_hour", "5 h"), win("seven_day", "semana"),
     cx ? h("span", { class: "ut", "data-engine": "codex" }, "Codex") : null,
     cx ? win("five_hour", "5 h", cx) : null, cx ? win("seven_day", "semana", cx) : null,
-    updated && !isNaN(updated) ? h("small", { title: "Cuándo lo midió el PC" }, minutesAgo(updated)) : null);
+    updated && !isNaN(updated) ? h("small", { title: "Cuándo lo midió el PC" }, minutesAgo(updated)) : null,
+    ...openaiGroup(u.openai, win)].filter(Boolean));   // append(null) escribiría «null»
+}
+function openaiGroup(o, win) {   // suscripción de ChatGPT/Codex: mismas ventanas que Claude
+  if (!o || typeof o !== "object") return [];
+  const wins = [win("five_hour", "5 h", o), win("seven_day", "semana", o)].filter(Boolean);
+  if (!wins.length) return [];
+  const at = o.updated ? new Date(o.updated) : null;
+  return [h("span", { class: "ut", "data-engine": "openai" }, "OpenAI"), ...wins,
+    at && !isNaN(at) ? h("small", { title: "Cuándo lo midió el PC" }, minutesAgo(at)) : null];
 }
 
 function renderAll() { applyView(); renderUsage(); renderTop(); renderBanner(); renderProjects(); renderBoard(); renderProblems(); }

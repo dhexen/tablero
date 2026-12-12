@@ -131,6 +131,19 @@ test("enseña el uso de Claude y el de Codex por separado", async () => {
   G.uso = null;
   assert.deepEqual(errors, []);
 });
+test("enseña el uso de OpenAI junto al de Claude y lo oculta si no hay", async () => {
+  const w = (u, t) => ({ utilization: u, resetsAt: Math.floor(Date.now() / 1000) + t });
+  const read = async () => {
+    await page.evaluate(async () => { config.repos = ["prueba/demo", "prueba/tablero"]; await loadUsage(); renderUsage(); });
+    return page.evaluate(() => document.getElementById("usage").innerText.replace(/\s+/g, " "));
+  };
+  G.uso = { updated: new Date().toISOString(), five_hour: w(0.25, 3600), seven_day: w(0.5, 86400) };
+  const t0 = await read(); assert.doesNotMatch(t0, /OpenAI|null/);
+  G.uso.openai = { updated: new Date().toISOString(), plan: "plus", five_hour: w(0.53, 3600), seven_day: w(0.05, 86400) };
+  assert.match(await read(), /Claude.*25 %.*50 %.*OpenAI.*53 %.*5 %/);
+  G.uso = null;
+  assert.deepEqual(errors, []);
+});
 test("crear una tarea la guarda en el repo", async () => {
   await page.click("#btn-new");
   await page.select("#new-repo", REPO);
