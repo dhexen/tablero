@@ -49,6 +49,7 @@ DEFAULTS = {
     # Codex CLI (T-034), el relevo de Claude cuando se acaba su cuota. `codex` puede ser la ruta completa (si no
     # está en el PATH del servicio se busca en mise). Los `codex_args` van antes de «exec»; por defecto, que lea CLAUDE.md.
     "codex": "codex",
+    "codex_home": "",            # carpeta de Codex para leer su uso; vacío: $CODEX_HOME o ~/.codex
     "codex_args": ["-c", 'project_doc_fallback_filenames=["CLAUDE.md"]'],
     # Herramientas en orden de preferencia. Sin «codex» la cuota agotada de Claude solo hace esperar a la renovación.
     "engines": ["claude"],
@@ -1050,11 +1051,15 @@ def publish_live(cfg, force=False):
         for d in tareas:
             if d.get("sesion"):
                 d["conversacion"] = conv_file(d["repo"], d["id"])
-        if LIVE["limits"] or LIVE.get("limits_codex"):
-            # Claude en las claves de siempre (index.html antiguo); Codex aparte en «codex»
-            uso = {"updated": LIVE.get("limits_at") or LIVE["limits_codex_at"], **(LIVE["limits"] or {})}
+        if LIVE["limits"] or LIVE.get("limits_codex") or LIVE.get("openai"):
+            # Claude en las claves de siempre (index.html antiguo); Codex aparte en «codex»; la suscripción de
+            # OpenAI (T-035) en «openai»
+            uso = {"updated": LIVE.get("limits_at") or LIVE.get("limits_codex_at") or LIVE["openai"].get("updated"),
+                   **(LIVE["limits"] or {})}
             if LIVE.get("limits_codex"):
                 uso["codex"] = {"updated": LIVE["limits_codex_at"], **LIVE["limits_codex"]}
+            if LIVE.get("openai"):
+                uso["openai"] = LIVE["openai"]
             files["uso.json"] = uso
         LIVE["dirty"], LIVE["pushed"] = False, time.time()
     for d in tareas:
@@ -1271,6 +1276,52 @@ def codex_limits(session):
             out[dst] = {"utilization": None if pct is None else float(pct) / 100, "resetsAt": w.get("resets_at"),
                         "window_minutes": w.get("window_minutes")}
     return out or None
+
+
+def codex_usage(cfg):
+    """Uso de la suscripción de Codex/OpenAI (T-035): el último `rate_limits` de un `token_count` del fichero de
+    sesión más reciente de <codex_home>/sessions. Cada ventana se asigna por sus minutos (300 = 5 h, 10080 = semana).
+    {"five_hour": {utilization 0-1, resetsAt}, "seven_day": {…}, "plan", "updated"} o None si no hay dato."""
+    home = cfg.get("codex_home") or os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    files = []
+    for f in glob.glob(os.path.join(os.path.expanduser(home), "sessions", "**", "rollout-*.jsonl"), recursive=True):
+        try:
+            files.append((os.path.getmtime(f), f))
+        except OSError:
+            pass
+    if not files:
+        return None
+    rl = None
+    try:
+        with open(max(files)[1], encoding="utf-8") as fh:
+            for line in fh:
+                if '"token_count"' in line and '"rate_limits"' in line:
+                    try:
+                        x = (json.loads(line).get("payload") or {}).get("rate_limits")
+                    except (ValueError, AttributeError):
+                        continue
+                    if isinstance(x, dict):
+                        rl = x
+    except OSError:
+        return None
+    if not rl:
+        return None
+    out = {}
+    for w in (rl.get("primary"), rl.get("secondary")):
+        if not isinstance(w, dict):
+            continue
+        key = {300: "five_hour", 10080: "seven_day"}.get(w.get("window_minutes"))
+        try:
+            pct = float(w["used_percent"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if key:
+            out[key] = {"utilization": pct / 100, "resetsAt": w.get("resets_at")}
+    if not out:
+        return None
+    out["plan"] = rl.get("plan_type")
+    out["updated"] = now_iso()
+    return out
 
 
 CODEX_LIMIT_TEXT = re.compile(r"usage limit", re.I)
@@ -1490,6 +1541,36 @@ def refresh_usage(cfg):
     r = run_claude(cfg, d, "Responde solo: ok", model="haiku")
     if not r.get("limits"):
         log("No he podido leer el uso de Claude: " + r["text"][:300])
+
+
+def publish_openai_usage(cfg, limits):
+    """Guarda el uso de la suscripción de OpenAI (Codex) y lo publica en uso.json bajo «openai»."""
+    if not usage_repo(cfg) or not limits:
+        return
+    with LIVE["lock"]:
+        LIVE["openai"] = limits
+    publish_live(cfg, force=True)
+
+
+def refresh_codex_usage(cfg):
+    """Sin tareas, una consulta mínima a Codex para que el tablero tenga el uso de OpenAI al día (el dato sale del
+    fichero de sesión que deja, o de --json si lo trae). Si falla, solo se anota en el log."""
+    USAGE_STATE["codex"] = time.time()   # aunque falle, no reintento hasta la próxima vuelta
+    c = cfg.get("codex")
+    if not c or not shutil.which(c):
+        return
+    d = os.path.join(cfg["workdir"], "uso")
+    os.makedirs(d, exist_ok=True)
+    try:
+        run([c, "exec", "--skip-git-repo-check", "-s", "read-only", "-C", d, "Responde solo: ok"],
+            timeout=120, check=False)
+    except (subprocess.SubprocessError, OSError) as e:
+        log(f"No he podido consultar el uso de Codex: {e}")
+    limits = codex_usage(cfg)
+    if limits:
+        publish_openai_usage(cfg, limits)
+    else:
+        log("No he podido leer el uso de Codex.")
 
 
 def new_usage():
@@ -2738,6 +2819,10 @@ def main():
         return
     VERSION["commit"] = git(HERE, "log", "-1", "--format=%H", "--", ".", check=False).stdout.strip() or None
     threading.Thread(target=live_publisher, args=(cfg,), daemon=True).start()
+    try:   # el uso de OpenAI que ya haya en el PC, sin lanzar nada
+        LIVE["openai"] = codex_usage(cfg)
+    except Exception as e:
+        log(f"No he podido leer el uso de Codex: {e}")
     publish_live(cfg, force=True)   # al arrancar no hay nada en marcha: que el tablero no muestre tareas fantasma
     archived_on = ""                # día en que se archivaron las tareas hechas por última vez
     last_update, running = 0, {}    # running: repo -> hilo con su tarea
@@ -2782,6 +2867,11 @@ def main():
                 refresh_usage(cfg)
             except Exception as e:
                 log(f"No he podido consultar el uso de Claude: {e}")
+        if not running and mins and time.time() - USAGE_STATE.get("codex", 0.0) > mins * 60:
+            try:
+                refresh_codex_usage(cfg)
+            except Exception as e:
+                log(f"No he podido consultar el uso de Codex: {e}")
         time.sleep(int(cfg["interval_seconds"]))
 
 
