@@ -128,9 +128,21 @@ Los informes pueden llegar a 16.000 caracteres, el «Paso a paso» a 12.000 (cad
 no tiene cuota se usa la siguiente, con una conversación nueva y un traspaso (tarea, informes, commits de la rama,
 lo contestado). `agent_engine` en la tarea dice de quién es `agent_session`. Un `model` fijado en la tarea manda
 (`codex/<modelo>` es de Codex, el resto de Claude) y no cambia de herramienta. Si ninguna tiene cuota, la tarea espera en
-la cola a la renovación más próxima. Las revisiones también usan la que tenga cuota.
+la cola a la renovación más próxima (también si solo hay Claude: la tarea no pasa a `agent: error` por quedarse sin cuota,
+y no se relanza antes de `resets_at`). Las revisiones también usan la que tenga cuota.
 
-## Codex CLI (T-034, en preparación)
+- **Cómo funciona:** `run_claude` y `run_codex` devuelven `limited` y `resets_at` cuando se acaba la cuota (5 h o semanal).
+  El agente elige la primera herramienta de `engines` sin límite vigente; si no es la de `agent_engine`, empieza una
+  conversación nueva con el traspaso. Planes, trabajo, subtareas (Codex también debe acabar con `SUBTAREA HECHA`),
+  revisión y fusión pasan por esa misma elección.
+- **Tablero:** `uso.json` lleva el uso de Claude en las claves de siempre (`five_hour`, `seven_day`) y el de Codex aparte, en
+  `codex`. `agent_model` de lo hecho por Codex lleva el prefijo `codex/`.
+- **Que Codex lea CLAUDE.md:** `codex_args` (por defecto) pasa `project_doc_fallback_filenames=["CLAUDE.md"]`; para sesiones
+  interactivas, la misma línea en `~/.codex/config.toml`, o un `AGENTS.md` que diga «sigue CLAUDE.md».
+- **Sesión interactiva:** no hay relevo automático; al llegar al límite abre `codex` en la misma carpeta. Las conversaciones
+  no se pasan de una herramienta a otra: lo compartido es el repo (commits, rama, `.board/tasks.yaml`).
+
+## Codex CLI (T-034)
 
 Sesión iniciada con ChatGPT Plus (`codex login status`). **Ruta:** `codex` está en `~/.local/share/mise/installs/node/lts/bin`; en el PATH de ssh/del servicio solo suele estar el shim de mise (`~/.local/share/mise/shims/codex`). Al escribir `run_codex`, comprobar el PATH del servicio o fijar la ruta completa en la config (`"codex"`).
 
