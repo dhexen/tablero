@@ -146,7 +146,7 @@ tasks:
         notes: "En el mini PC instalar Codex CLI (npm i -g @openai/codex), dejar escrito en agente/README.md cómo iniciar sesión con `codex login --device-auth` (lo hace el usuario) y guardar en tests/fixtures/ una salida real o documentada de `codex exec --json` (sesión nueva, `codex exec resume`, mensaje final, tokens, aviso de límite). Anotar las opciones exactas de la versión instalada (sandbox, permisos sin preguntar, modelo, project_doc_fallback_filenames para que lea CLAUDE.md). Se comprueba con `codex --version` y con el ejemplo guardado."
         result: "Ya he guardado salidas reales de `codex exec` y las he anotado en los README. El único fixture que sigue escrito a mano es el de límite agotado, porque no se puede provocar. - Sesión nueva: `tests/fixtures/codex_exec_nueva.jsonl` es real. Incluye `thread.started`, un `command_execution`, el mensaje "
       - title: "Detectar la cuota agotada de Claude"
-        status: pendiente
+        status: en_curso
         notes: "En run_claude (agente/agente.py) reconocer cuándo se ha llegado al límite (rate_limit_event con estado rechazado o texto «hit your limit») y devolver limited=True y resets_at. Quien lo recibe deja la tarea en cola (no en agent: error), con una nota de hasta cuándo espera, y no la relanza antes de resets_at. Prueba en tests/ con el Claude simulado que devuelva el límite."
       - title: "Añadir run_codex"
         status: pendiente
