@@ -158,7 +158,7 @@ tasks:
         notes: "Config \"engines\": [\"claude\",\"codex\"] (sin codex, se queda como ahora). Campo de tarea agent_engine para saber de quién es agent_session (añadirlo a INTERNAL_FIELDS). Si la herramienta de la tarea no tiene cuota se usa la siguiente; al cambiar de herramienta se empieza una conversación nueva con un prompt de traspaso (tarea, plan, agent_notes, git log de la rama, agent_request). Un `model` fijado en la tarea manda y no se cambia de herramienta. Si las dos están agotadas, esperar a la renovación más próxima. Vale para planes, trabajo, subtareas, revisión y fusión. Pruebas de los casos principales."
         result: "Ya funciona el relevo entre Claude y Codex en `agente/agente.py`, y está comprometido como `d9774cd`. Pasan las 39 pruebas de `tests/` y pyflakes no avisa de nada. No he ejecutado `npm test`, porque no he tocado `index.html`. - Elección: `engines` (por defecto `[\"claude\"]`) fija el orden de preferen"
       - title: "Uso de los dos en el tablero"
-        status: pendiente
+        status: en_curso
         notes: "Publicar en uso.json los límites de Claude y de Codex por separado (conservando las claves actuales para no romper index.html) y mostrarlos en index.html; en la ficha/informe indicar qué herramienta y modelo hizo cada parte (agent_model con el prefijo codex/). Ajustar tests/ de Chrome y comprobarlo con `cd tests && npm test`."
       - title: Documentar
         status: pendiente
