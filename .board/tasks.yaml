@@ -68,7 +68,7 @@ tasks:
     title: "Subtareas reales: Opus planifica, se aprueba y Sonnet las hace de una en una"
     description: "Que el plan de Opus salga como lista de subtareas en la ficha, se pueda editar y aprobar, y el PC las haga con Sonnet de una en una, cada una en una conversación nueva, con commit y comprobaciones."
     why: "Petición del usuario: quiere aprobar un plan por subtareas, ejecutar con el modelo barato y que el contexto no se acumule."
-    status: pendiente
+    status: en_curso
     priority: media
     area: agente
     created: 2026-12-12
@@ -76,26 +76,26 @@ tasks:
     notes: "Plan preparado con Opus el 12/12; no hay nada implementado. Ojo: deshace en parte T-023 (quitó el proceso por subtareas de T-022) y T-029. Sin subtareas, todo seguiría como hoy. Empezar solo cuando las decisiones estén tomadas."
     subtasks:
       - title: "Decidir: deshacer en parte T-023 y T-029"
-        status: pendiente
-        notes: "a) sí, con alcance reducido (recomendado); b) no tocar el agente y que cada CLAUDE.md pida trabajar por subtareas (sin aprobación de la lista ni conversaciones nuevas)."
+        status: hecho
+        notes: "Elegido 12/12: la recomendada. a) sí, con alcance reducido (recomendado); b) no tocar el agente y que cada CLAUDE.md pida trabajar por subtareas (sin aprobación de la lista ni conversaciones nuevas)."
       - title: "Decidir: conversación nueva por subtarea o una por tarea"
-        status: pendiente
-        notes: "Recomendado: una por subtarea; el contexto no crece y Sonnet no arrastra lo de Opus, a cambio de releer (unos céntimos por subtarea)."
+        status: hecho
+        notes: "Elegido 12/12: la recomendada. Recomendado: una por subtarea; el contexto no crece y Sonnet no arrastra lo de Opus, a cambio de releer (unos céntimos por subtarea)."
       - title: "Decidir: modelos de cada fase"
-        status: pendiente
-        notes: "Recomendado: plan con opusplan y subtareas con sonnet, ignorando el model del proyecto; el campo model de la tarea manda en ambas. Alternativa: respetar el del proyecto."
+        status: hecho
+        notes: "Elegido 12/12: la recomendada. Recomendado: plan con opusplan y subtareas con sonnet, ignorando el model del proyecto; el campo model de la tarea manda en ambas. Alternativa: respetar el del proyecto."
       - title: "Decidir: quién comprueba entre subtareas"
-        status: pendiente
-        notes: "Recomendado: Claude, según el CLAUDE.md del proyecto. Alternativa: una orden de comprobación por repo que ejecuta el agente y para la tarea si falla."
+        status: hecho
+        notes: "Elegido 12/12: la recomendada. Recomendado: Claude, según el CLAUDE.md del proyecto. Alternativa: una orden de comprobación por repo que ejecuta el agente y para la tarea si falla."
       - title: "Decidir: volver a la cola o bucle entre subtareas"
-        status: pendiente
-        notes: "Recomendado: volver a la cola (reaprovecha parada y recuperación; hasta 60 s entre subtareas)."
+        status: hecho
+        notes: "Elegido 12/12: la recomendada. Recomendado: volver a la cola (reaprovecha parada y recuperación; hasta 60 s entre subtareas)."
       - title: "Decidir: cómo se sabe que una subtarea está acabada"
-        status: pendiente
-        notes: "Recomendado: Claude termina con la línea SUBTAREA HECHA; si falta, la tarea se para y pregunta. Alternativa: deducirlo de los commits."
+        status: hecho
+        notes: "Elegido 12/12: la recomendada. Recomendado: Claude termina con la línea SUBTAREA HECHA; si falta, la tarea se para y pregunta. Alternativa: deducirlo de los commits."
       - title: "Decidir: editar subtareas a mitad de tarea"
-        status: pendiente
-        notes: "Recomendado: solo antes de aprobar. Alternativa: también en Revisión si quedan pendientes."
+        status: hecho
+        notes: "Elegido 12/12: la recomendada. Recomendado: solo antes de aprobar. Alternativa: también en Revisión si quedan pendientes."
       - title: "Actualizar CLAUDE.md y README del agente"
         status: pendiente
         notes: "Describir agent_subtasks, models.plan, models.work y max_subtasks. Comprobar que el apartado del agente no se contradice."
