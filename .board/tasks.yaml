@@ -129,8 +129,8 @@ tasks:
   - id: T-034
     title: "Uso de codex"
     description: "Estoy pensando en hacer una suscripcion a openAI también para usar su codex code ya que la suscripción de claude se queda pequeña y me parece muy caro pagar el siguiente de 100€.\n\nMi pregunta es, podrían convivir los dos modelos y cuando se acabe la cuota de uno ya sea por las 5h o la semanal, usar el otro modelo?\n\nComo funcionaria?"
-    status: revision
-    agent: hecho
+    status: en_curso
+    agent: cola
     created: 2026-12-12
     updated: 2026-12-12
     agent_model: sonnet
@@ -141,6 +141,7 @@ tasks:
     agent_session: "7328508a-fa60-4456-be14-f5bff13d5536"
     agent_branch: agente/t-034-uso-de-codex
     pr: "https://github.com/dhexen/tablero/pull/29"
+    agent_request: "Ya he iniciado sesión en Codex, saca las salidas reales.\nUn detalle para la subtarea de run_codex: codex está en ~/.local/share/mise/installs/node/lts/bin, que no entra en el PATH de una sesión SSH normal. Puede que tampoco en el del servicio del agente, así que habrá que comprobarlo o poner la ruta completa en su configuración."
     subtasks:
       - title: "Instalar y estudiar Codex CLI"
         status: en_curso
