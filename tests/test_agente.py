@@ -125,20 +125,30 @@ class Agente(unittest.TestCase):
         self.assertIsNone(read("- Uno\ny además otra cosa"))
         self.assertIsNone(read("- Uno\n- Dos\n- Tres", 2))
 
+    def test_el_plan_pide_subtareas_autosuficientes_y_una_comprobacion_final(self):
+        self.assertIn("Comprobar la tarea entera", self.a.PLAN)
+        self.assertIn("autosuficiente", self.a.PLAN)
+
     def test_subtareas_de_una_en_una_en_conversaciones_nuevas(self):
         self.approve()
         self.assertEqual((self.states(), self.field("agent_subtasks")), (["pendiente"] * 3, "true"))
         c = self.step(1, cost=1)
         self.assertEqual((c["session"], c["model"], c["plan"]), (None, "sonnet", False))
-        for text in ("subtarea 1 de 3: «Poner el saludo»", "crear saludo.txt", "Cambiaré la portada.", "Que la web salude"):
+        for text in ("subtarea 1 de 3: «Poner el saludo»", "crear saludo.txt", "Que la web salude"):
             self.assertIn(text, c["prompt"])
+        self.assertNotIn("Cambiaré la portada.", c["prompt"])
+        self.assertNotIn("El plan que aprobé", c["prompt"])
+        self.assertNotIn("Es la última", c["prompt"])
         self.assertEqual(self.states(), ["hecho", "pendiente", "pendiente"])
         self.assertEqual((self.field("status"), self.field("agent"), self.field("agent_session"), self.field("pr")),
                          ("en_curso", "cola", None, None))
         c = self.step(2, cost=2)
         self.assertEqual((c["session"], c["branch"]), (None, "agente/t-001-poner-un-saludo"))
         self.assertIn("subtarea 2 de 3", c["prompt"])
-        self.step(3, cost=3)
+        self.assertNotIn("Es la última", c["prompt"])
+        c = self.step(3, cost=3)
+        self.assertIn("Es la última: antes de poner SUBTAREA HECHA, comprueba la tarea entera", c["prompt"])
+        self.assertIn("git diff origin/main...HEAD", c["prompt"])
         self.assertEqual((self.states(), self.field("status"), self.field("agent")), (["hecho"] * 3, "revision", "hecho"))
         self.assertTrue(self.field("pr").endswith("/pull/1"))
         self.assertIn("Hechas las 3 subtareas", self.field("agent_notes"))
