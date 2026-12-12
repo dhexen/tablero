@@ -1,6 +1,6 @@
 # Agente del tablero
 
-Servicio para un PC Linux que abre una conversación de Claude por cada tarea que le pasas desde el tablero. No revisa, no reintenta y no crea tareas: cómo se hace cada una lo deciden las instrucciones de su proyecto.
+Servicio para un PC Linux que abre una conversación de Claude por cada tarea que le pasas desde el tablero. No reintenta y no crea tareas: cómo se hace cada una lo deciden las instrucciones de su proyecto. Solo revisa las tareas que tengan marcada «Revisión con Sonnet»: al acabar un turno con cambios, una conversación nueva los comprueba y añade al informe lo que vea, sin arreglar nada (modelo en `models.review`).
 
 1. Creas la tarea, en pendiente. El tablero escribe `agent: cola` y enciende el mini PC; Claude la analiza en modo plan, sin cambiar nada, y deja el plan en la ficha (`agent: plan`). Puedes contestarle.
 2. La pasas a «En curso»: Claude sigue la misma conversación y lo hace, en la rama `agente/<id>-<título>`.

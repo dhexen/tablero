@@ -448,6 +448,9 @@ dialog::backdrop{background:rgb(0 0 0 / .45)}
     <label for="new-model">Modelo para el PC
       <select id="new-model"></select>
     </label>
+    <label class="check" for="new-review"><input id="new-review" type="checkbox"> Revisión con Sonnet
+      <small>Cuando el PC acabe los cambios, Sonnet los revisa y apunta en el informe lo que vea mal, sin corregir nada.</small>
+    </label>
     <label class="check" for="new-plan"><input id="new-plan" type="checkbox" checked> Preparar el plan ahora
       <small>Enciende el mini PC y Claude la analiza sin cambiar nada. Desmárcalo si solo quieres apuntarla.</small>
     </label>
@@ -771,6 +774,7 @@ function appendTask(text, fields, archived = []) {
   if (fields.priority) block.push(`${f}priority: ${fields.priority}`);
   if (fields.area) block.push(`${f}area: ${q(fields.area)}`);
   if (fields.model) block.push(`${f}model: ${fields.model}`);
+  if (fields.review) block.push(`${f}review: true`);
   block.push(`${f}created: ${todayISO()}`);
   block.push(`${f}updated: ${todayISO()}`);
   block.push(...attachmentLines(f, fields.attachments || []));
@@ -1111,6 +1115,21 @@ async function dismissError(repo, id) {
   } catch (e) { toast(e.message); }
 }
 
+/* Marca o quita la revisión con Sonnet de una tarea (campo `review`). */
+async function setTaskReview(repo, id, on) {
+  for (let attempt = 1; ; attempt++) {
+    const { sha, text } = await fetchBoardFile(repo, config.token);
+    const out = setTaskFields(text, id, { review: on || null, updated: todayISO() });
+    if (out === text) return { text };
+    try {
+      await putBoardFile(repo, config.token, out, sha, `Tablero: ${on ? "con" : "sin"} revisión en ${id}`);
+      return { text: out };
+    } catch (e) {
+      if (!e.conflict || attempt >= 3) throw e;
+    }
+  }
+}
+
 /* Fija a mano el modelo con el que trabajará el PC (campo `model`; vacío = lo elige el PC). */
 async function setTaskModel(repo, id, model) {
   for (let attempt = 1; ; attempt++) {
@@ -1202,6 +1221,7 @@ function parseBoard(text, repo) {
       agent: fold(t.agent),
       model: MODELS.some((m) => m.key === fold(t.model)) ? fold(t.model) : "",
       agentModel: t.agent_model != null ? fold(t.agent_model) : "",
+      review: t.review === true || fold(t.review) === "true",
       pr: t.pr != null ? String(t.pr) : "",
       prOthers: otherPRs(t.pr_otros),
       agentNotes: t.agent_notes != null ? String(t.agent_notes).trim() : "",
@@ -1839,6 +1859,9 @@ function openTask(t) {
     t.agentRequest ? section("Lo que le has dicho", h("p", null, t.agentRequest)) : null,
     !state.demo && t.id && !t.archived ? section("Modelo para el PC", h("select", { class: "model", "aria-label": "Modelo para el PC",
       onchange: (e) => doSetModel(t.repo, t.id, e.target.value) }, modelOptions().map((o) => { if (o.value === t.model) o.selected = true; return o; }))) : null,
+    !state.demo && t.id && !t.archived ? section("Revisión", h("label", { class: "check" },
+      h("input", { type: "checkbox", id: "task-review", checked: t.review, onchange: (e) => doSetReview(t.repo, t.id, e.target.checked) }),
+      " Revisar con Sonnet al acabar")) : null,
     !state.demo && t.id && !t.archived ? section("Mover a", h("div", { class: "move" }, STATUSES.filter((s) => s.key !== t.status).map((s) =>
       h("button", { class: "btn go", type: "button", style: `--sc:var(--s-${s.key})`, onclick: () => { if (s.key === "en_curso" && needsRequest(t)) { const box = $("reply"); if (box) { box.focus(); return; } }
           closeTask(); doMove(t.repo, t.id, s.key); } }, s.key === "en_curso" ? "En curso · lanzar en el PC" : s.label)))) : null))));
@@ -2239,6 +2262,17 @@ $("proj-form").addEventListener("submit", async (e) => {
   ok.disabled = false;
 });
 
+async function doSetReview(repo, id, on) {
+  toast(`Guardando la revisión de ${id}…`);
+  try {
+    const r = await setTaskReview(repo, id, on);
+    const i = state.projects.findIndex((p) => p.repo === repo);
+    if (i >= 0) { try { state.projects[i] = parseBoard(r.text, repo); } catch (_) {} }
+    renderAll();
+    toast(on ? `${id}: Sonnet revisará los cambios al acabar.` : `${id}: sin revisión.`);
+  } catch (e) { toast(e.message); }
+}
+
 async function doSetModel(repo, id, model) {
   toast(`Guardando el modelo de ${id}…`);
   try {
@@ -2342,6 +2376,7 @@ function openNewTask() {
   for (const id of ["new-title", "new-desc", "new-why", "new-area"]) $(id).value = "";
   $("new-prio").value = "";
   $("new-plan").checked = true;
+  $("new-review").checked = false;
   $("new-files").value = "";
   $("new-model").replaceChildren(...modelOptions());
   setNewStatus("");
@@ -2364,6 +2399,7 @@ $("new-form").addEventListener("submit", async (e) => {
     priority: $("new-prio").value,
     area: one($("new-area").value),
     model: $("new-model").value,
+    review: $("new-review").checked,
     plan: $("new-plan").checked,
   };
   if (!repo) { setNewStatus("Elige el proyecto.", true); $("new-repo").focus(); return; }

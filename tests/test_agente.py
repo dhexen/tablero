@@ -63,7 +63,7 @@ class Agente(unittest.TestCase):
         a.log = lambda m: None
 
     def claude(self, cfg, d, prompt, session=None, model=None, plan=False):
-        self.calls.append({"prompt": prompt, "session": session, "plan": plan, "branch": sh(d, "branch", "--show-current").strip()})
+        self.calls.append({"prompt": prompt, "session": session, "plan": plan, "model": model, "branch": sh(d, "branch", "--show-current").strip()})
         r = self.answers.pop(0) if self.answers else {}
         if r.get("escribe"):
             with open(os.path.join(d, r["escribe"]), "w") as f:
@@ -89,6 +89,32 @@ class Agente(unittest.TestCase):
         self.assertIsNotNone(hit, "no hay nada en cola")
         self.a.process(self.cfg, *hit)
         return self.calls[-1]
+
+    def test_revision_con_sonnet(self):
+        # Con la casilla marcada: tras el trabajo, otra conversación lo revisa y lo que toque se descarta.
+        self.put(status="en_curso", review=True)
+        self.answers = [{"text": "Hecho.", "escribe": "saludo.txt", "cost": 1},
+                        {"text": "Hay problemas: falta el punto.", "escribe": "del-revisor.txt", "cost": 2}]
+        self.a.process(self.cfg, *self.a.scan(self.cfg, "cola"))
+        work, review = self.calls
+        self.assertEqual((review["model"], review["session"]), ("sonnet", None))
+        self.assertIn("Que la web salude", review["prompt"])
+        self.assertNotIn("review:", work["prompt"])
+        self.assertIn("**Revisión (Sonnet)**", self.field("agent_notes"))
+        self.assertIn("falta el punto", self.field("agent_notes"))
+        files = sh(self.remote, "ls-tree", "--name-only", self.field("agent_branch"))
+        self.assertIn("saludo.txt", files)
+        self.assertNotIn("del-revisor.txt", files)
+        self.assertEqual((self.field("status"), self.field("agent_session")), ("revision", "s-1"))
+        # Contestar sin que cambie nada no vuelve a revisar.
+        self.put(agent="cola", status="en_curso", agent_request="¿Qué tal?")
+        self.turn(text="Bien")
+        self.assertEqual(len(self.calls), 3)
+
+    def test_sin_casilla_no_revisa(self):
+        self.put(status="en_curso")
+        self.turn(escribe="saludo.txt")
+        self.assertEqual(len(self.calls), 1)
 
     def test_de_pendiente_a_revision(self):
         # 1. Nueva, en pendiente: solo el plan. Lo que toque se descarta y no se sube ninguna rama.

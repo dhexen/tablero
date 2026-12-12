@@ -206,6 +206,15 @@ test("avisa de un harness nuevo: instalarlo crea una tarea y descartarlo lo call
   G.npm = "4.2.6"; assert.match(await load2(), /4\.2\.6/);
   assert.deepEqual(errors, []);
 });
+test("la casilla de revisión se guarda en la tarea y se puede quitar", async () => {
+  const click = () => page.evaluate(() => document.getElementById("task-review").click());
+  await open("T-002"); await click();
+  await until(() => field("T-002", "review") === true || field("T-002", "review") === "true", "marcada");
+  await load(G.board); await open("T-002");
+  assert.equal(await page.evaluate(() => document.getElementById("task-review").checked), true);
+  await click();
+  await until(() => !field("T-002", "review"), "quitada");
+});
 test("si el plan falla se puede reintentar sin salir de pendiente", async () => {
   await load(BOARD.replace('title: "Sin empezar"', 'title: "Sin empezar"\n    agent: error\n    agent_session: s-1'));
   await open("T-002"); await press("Reintentar donde se quedó");

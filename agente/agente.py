@@ -57,7 +57,7 @@ DEFAULTS = {
     # baratos cuando le conviene). Manda el campo `model` de la tarea (puesto desde el tablero); si no hay, el `model`
     # del .claude/settings.json del proyecto; y si tampoco, este. Con «opusplan», Opus prepara
     # el plan (tareas en pendiente) y Sonnet lo ejecuta.
-    "models": {"default": "opusplan", "allowed": ["haiku", "sonnet", "opus", "opusplan"]},
+    "models": {"default": "opusplan", "allowed": ["haiku", "sonnet", "opus", "opusplan"], "review": "sonnet"},
     # Claude trabaja sin credenciales de GitHub (el push y el pull request los hace el agente). No hay lista de órdenes bloqueadas:
     # Claude puede hacer lo mismo que en VS Code. "claude_github": true le da además tus credenciales de GitHub.
     "claude_github": False,
@@ -536,6 +536,28 @@ Pon esta rama al día con origin/{base} (`git merge origin/{base}`), resuelve lo
 dos lados y comprueba que todo funciona. Cuando acabes se fusiona sola. Si no tienes claro con qué quedarte, deshaz con
 `git merge --abort` y pregúntame."""
 
+# Con `review: true` en la tarea (casilla del tablero), al acabar un turno con cambios los mira `models.review` en una
+# conversación nueva. Una sola pasada y sin arreglar nada: lo que vea va al informe y decide el usuario.
+REVIEW = """Eres quien REVISA, sin supervisión, un trabajo que ha hecho otro en el repo {repo}, rama {branch} (sale de {base}).
+Se pidió la tarea {tid} del tablero:
+
+```yaml
+{block}
+```
+
+Comprueba que lo pedido está hecho y funciona de verdad. No te fíes de los mensajes de commit ni de los comentarios.
+- Mira los cambios: `git diff origin/{base}...HEAD` (y, si existe, la copia de otro repo en `../*__{tid}`).
+- Lee en el CLAUDE.md y los docs cómo se prueba este proyecto y pasa lo que toque a estos cambios. Si un test falla,
+  mira si ya fallaba en origin/{base} antes de achacárselo a estos cambios.
+- NO arregles nada, no edites archivos del repo, no hagas commits ni cambies de rama: lo que cambies se descarta.
+- NO toques nada real: ni escribir en bases de datos o servicios de producción, ni migraciones, ni correos, ni
+  despliegues. Si algo solo se puede probar así, dilo como no comprobado.
+- Es un problema lo que esté mal, falte o rompa algo. Los gustos de estilo y lo que no se pidió, no.
+
+Responde en castellano sencillo, breve y sin títulos: primero «Sin problemas» o «Hay problemas», después cada problema
+(qué falla, dónde y cómo se reproduce), qué has comprobado y qué no has podido comprobar."""
+REVIEW_MAX = 4000
+
 
 def archive_done(text, archived, limit):
     """Pasa a `archived` (texto de hecho.yaml, o "") las tareas hechas sin tocar desde `limit` (AAAA-MM-DD) o antes.
@@ -620,7 +642,7 @@ def current_block(d, default, tid):
 # Campos de la tarea que son del tablero y del agente, no de la petición: Claude no los ve (como en VS Code, donde
 # solo le llega lo que pides). Los informes anteriores (agent_notes) ya están en su conversación si la retoma.
 INTERNAL_FIELDS = ("agent", "agent_notes", "agent_session", "agent_branch", "agent_cost", "agent_tokens", "agent_model",
-                   "agent_stop", "agent_request", "pr", "pr_otros", "model", "updated", "status")
+                   "agent_stop", "agent_request", "pr", "pr_otros", "model", "review", "updated", "status")
 
 
 def for_claude(block):
@@ -1624,8 +1646,30 @@ def ensure_harness(cfg, d, default):
         raise RuntimeError(f"no he podido instalar el harness {version}: {(r.stderr or r.stdout).strip()[-400:]}")
 
 
+def review_work(cfg, repo, d, base, branch, tid, block, use):
+    """La revisión que se añade al informe. Lo que el revisor toque en la copia se descarta, y si falla no detiene
+    la tarea: se dice en el informe."""
+    model = cfg["models"].get("review") or "sonnet"
+    name = model.capitalize()
+    head = git(d, "rev-parse", "HEAD").stdout.strip()
+    live_set(repo, tid, fase=f"revisa {name}")
+    log(f"{repo} {tid}: revisión con {model}")
+    try:
+        r = run_claude(cfg, d, REVIEW.format(repo=repo, branch=branch, base=base, tid=tid, block=block), model=model)
+        add_usage(use, r)
+        text = r["text"][:REVIEW_MAX] if r["ok"] else f"No se ha podido revisar: {r['text'][:500]}"
+    except Exception as e:
+        log(f"{repo} {tid}: la revisión falló: {e}")
+        text = f"No se ha podido revisar: {e}"
+    finally:
+        git(d, "checkout", "-q", "-f", branch)
+        git(d, "reset", "-q", "--hard", head)
+        git(d, "clean", "-q", "-fd")
+    return f"**Revisión ({name})**\n{text}"
+
+
 def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, use, model=None, session=None, merge=False,
-           worktrees=None):
+           worktrees=None, begin=None):
     report += "".join("\n\n" + x for x in gather_worktrees(d, tid, worktrees or {}))
     try:
         others, other_prs = publish_siblings(cfg, repo, tid, title, branch, report)
@@ -1635,6 +1679,13 @@ def finish(cfg, repo, d, default, base, branch, tid, title, ok, report, use, mod
     if others:
         report += "\n\nCambios en otros repos (los ha subido el agente):\n" + "\n".join(others)
     ahead = save_branch(d, base, tid, "cambios sin commit", branch) and own_commits(d, base, branch)
+    # `begin` es el commit del que partió este turno: si no ha cambiado nada (solo se ha contestado), no se revisa.
+    changed = bool(begin) and (bool(others) or git(d, "rev-parse", "HEAD").stdout.strip() != begin)
+    if ok and changed and not merge:
+        lines, blk = task_in(read_board(d, default) or "", tid)   # la casilla se puede marcar mientras trabaja
+        if str(get_field(lines, blk, "review") or "").lower() == "true":
+            section = review_work(cfg, repo, d, base, branch, tid, current_block(d, default, tid), use)
+            report = report[:REPORT_MAX - len(section) - 600] + "\n\n" + section
     pr = None
     if ahead:
         git(d, "push", "-q", "-u", "origin", branch)
@@ -1766,7 +1817,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
         notify(cfg, f"{tid} · el PC {'sigue con la tarea' if session else 'ha empezado'}",
                f"{repo.split('/')[1]}: {title}" + (f"\n\n«{request[:300]}»" if request else ""), kind="inicio", task=(repo, tid))
     use = new_usage()
-    branch = None
+    branch = begin = None
     merge = not plan and str(fields.get("agent_merge") or "").lower() == "true"   # «Hecho»: fusionarla y cerrarla
     try:
         git(d, "fetch", "-q", "origin")
@@ -1800,6 +1851,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
                 except Exception as e:
                     log(f"{repo} {tid}: no he podido mirar la tarea de la que sale: {e}")
             branch = checkout_work_branch(d, base, tid, title, work_branch, start=start)
+            begin = git(d, "rev-parse", "HEAD").stdout.strip()
             open_vscode(cfg, d)
         block = current_block(d, default, tid)
         try:
@@ -1838,7 +1890,7 @@ def process(cfg, repo, d, default, tid, block_text, title, fields):
             finish_plan(cfg, repo, d, default, tid, title, r["ok"], report, use, model, session)
         else:
             finish(cfg, repo, d, default, base, branch, tid, title, r["ok"], report + parent_report, use, model, session,
-                   merge=merge, worktrees=worktrees)
+                   merge=merge, worktrees=worktrees, begin=begin)
     except Exception as e:
         log(f"{repo} {tid}: error: {e}\n{traceback.format_exc()}")
         # Guardo la sesión y la rama: desde la ficha se puede «Reintentar donde se quedó» sin empezar de cero.
