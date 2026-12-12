@@ -58,14 +58,15 @@ class Agente(unittest.TestCase):
                     "clone_url": os.path.join(t, "{repo}.git").replace("\\", "/")}
         self.calls, self.notices, self.answers = [], [], []
         a.run_claude = self.claude
+        a.run_codex = lambda *r, **k: self.claude(*r, engine="codex", **k)
         a.notify = lambda cfg, title, *r, **k: self.notices.append(title)
         a.publish_live = lambda *r, **k: None
         a.create_pr = lambda *r: "https://github.com/prueba/demo/pull/1"
         a.open_pr_branch = lambda pr: None
         a.log = lambda m: None
 
-    def claude(self, cfg, d, prompt, session=None, model=None, plan=False):
-        self.calls.append({"prompt": prompt, "session": session, "plan": plan, "model": model, "branch": sh(d, "branch", "--show-current").strip()})
+    def claude(self, cfg, d, prompt, session=None, model=None, plan=False, engine="claude"):
+        self.calls.append({"engine": engine, "prompt": prompt, "session": session, "plan": plan, "model": model, "branch": sh(d, "branch", "--show-current").strip()})
         r = self.answers.pop(0) if self.answers else {}
         if r.get("escribe"):
             with open(os.path.join(d, r["escribe"]), "w") as f:
@@ -374,10 +375,86 @@ class Agente(unittest.TestCase):
         self.assertFalse(os.path.exists(os.environ["TABLERO_AGENTE_SIN_COLA"]))   # y el PC no se apaga
         past = (datetime.datetime.now().astimezone() - datetime.timedelta(minutes=1)).isoformat(timespec="seconds")
         self.put(agent_wait=past)
+        self.a.QUOTA.clear()   # (la hora ya pasó)
         self.turn()
         self.assertEqual(self.calls[-1]["session"], "s-9")
         self.assertIsNone(self.field("agent_wait"))
         self.assertEqual(self.field("agent"), "plan")
+
+    def future(self, hours=2):
+        return (datetime.datetime.now().astimezone() + datetime.timedelta(hours=hours)).isoformat(timespec="seconds")
+
+    def both(self):
+        self.cfg["engines"] = ["claude", "codex"]
+
+    def test_sin_codex_en_engines_solo_espera(self):
+        self.turn(ok=False, limited=True, resets_at=self.future(), text="límite")
+        self.assertEqual([c["engine"] for c in self.calls], ["claude"])
+        self.assertEqual(self.field("agent"), "cola")
+
+    def test_relevo_a_codex_con_traspaso(self):
+        self.both()
+        self.turn(session="s-plan", text="Plan: cambiar la portada.")
+        self.put(status="en_curso", agent="cola")
+        self.answers = [{"ok": False, "limited": True, "resets_at": self.future(), "text": "límite", "session": "s-c"},
+                        {"session": "s-x", "text": "Hecho por Codex.", "escribe": "a.txt"}]
+        hit = self.a.scan(self.cfg, "cola")
+        self.a.process(self.cfg, *hit)
+        self.assertEqual([c["engine"] for c in self.calls[-2:]], ["claude", "codex"])
+        c = self.calls[-1]
+        self.assertIsNone(c["session"])
+        self.assertIn("Traspaso", c["prompt"])
+        self.assertIn("Plan: cambiar la portada.", c["prompt"])
+        self.assertEqual((self.field("agent_engine"), self.field("agent_session")), ("codex", "s-x"))
+        self.assertTrue(self.field("agent_model").startswith("codex"))
+        self.assertIn(self.field("agent"), ("hecho", "cola", "revision"))
+        self.assertEqual(self.field("status"), "revision")
+
+    def test_con_la_cuota_de_claude_gastada_las_demas_tareas_van_a_codex(self):
+        self.both()
+        self.a.QUOTA["claude"] = self.future()
+        self.turn()
+        self.assertEqual([c["engine"] for c in self.calls], ["codex"])
+        self.assertIsNone(self.calls[0]["session"])
+        self.assertEqual(self.field("agent_engine"), "codex")
+
+    def test_la_conversacion_sigue_con_su_herramienta(self):
+        self.both()
+        self.a.QUOTA["claude"] = self.future()
+        self.turn(session="s-cx")
+        self.a.QUOTA.clear()   # Claude vuelve, pero la conversación es de Codex
+        self.put(agent="cola", agent_request="¿y ahora?")
+        c = self.turn()
+        self.assertEqual((c["engine"], c["session"]), ("codex", "s-cx"))
+
+    def test_el_modelo_fijado_no_cambia_de_herramienta(self):
+        self.both()
+        self.put(model="sonnet")
+        until = self.future()
+        self.turn(ok=False, limited=True, resets_at=until, text="límite")
+        self.assertEqual([c["engine"] for c in self.calls], ["claude"])
+        self.assertEqual((self.field("agent"), self.field("agent_wait")), ("cola", until))
+        self.put(model="codex/gpt-x", agent_wait=None)
+        self.a.QUOTA.clear()
+        self.turn()
+        self.assertEqual((self.calls[-1]["engine"], self.calls[-1]["model"]), ("codex", "codex/gpt-x"))
+
+    def test_si_las_dos_se_agotan_espera_a_la_mas_proxima(self):
+        self.both()
+        soon, late = self.future(1), self.future(5)
+        self.answers = [{"ok": False, "limited": True, "resets_at": late, "text": "límite"},
+                        {"ok": False, "limited": True, "resets_at": soon, "text": "límite"}]
+        self.a.process(self.cfg, *self.a.scan(self.cfg, "cola"))
+        self.assertEqual([c["engine"] for c in self.calls], ["claude", "codex"])
+        self.assertEqual((self.field("agent"), self.field("agent_wait")), ("cola", soon))
+        self.assertIn("Claude y Codex", self.field("agent_notes"))
+
+    def test_la_revision_usa_la_herramienta_con_cuota(self):
+        self.both()
+        self.a.QUOTA["claude"] = self.future()
+        r = self.a.run_fresh(self.cfg, self.a.ensure_clone(self.cfg, "prueba/demo"), "revisa", "sonnet")
+        self.assertTrue(r["ok"])
+        self.assertEqual(self.calls[-1]["engine"], "codex")
 
     def test_reconocer_la_cuota_agotada_de_claude(self):
         ev = lambda status, at=1893456000: {"type": "rate_limit_event", "rate_limit_info": {"status": status, "resetsAt": at}}

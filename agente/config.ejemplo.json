@@ -17,6 +17,7 @@
   "open_vscode": true,
   "claude": "claude",
   "claude_args": ["--dangerously-skip-permissions"],
+  "engines": ["claude", "codex"],
   "codex": "codex",
   "codex_args": ["-c", "project_doc_fallback_filenames=[\"CLAUDE.md\"]"],
   "codex_sandbox": "workspace-write",

@@ -122,6 +122,14 @@ Nunca se inserta HTML del informe (todo se construye con nodos de texto). Si pid
 directamente la URL de vista previa de la rama (htmlpreview.github.io) para abrirla antes de fusionar.
 Los informes pueden llegar a 16.000 caracteres, el «Paso a paso» a 12.000 (cada frase hasta 700) y la charla a 60.000.
 
+## Relevo entre Claude y Codex (T-034)
+
+`"engines": ["claude", "codex"]` (por defecto solo `claude`): orden de preferencia. Si la herramienta de la conversación
+no tiene cuota se usa la siguiente, con una conversación nueva y un traspaso (tarea, informes, commits de la rama,
+lo contestado). `agent_engine` en la tarea dice de quién es `agent_session`. Un `model` fijado en la tarea manda
+(`codex/<modelo>` es de Codex, el resto de Claude) y no cambia de herramienta. Si ninguna tiene cuota, la tarea espera en
+la cola a la renovación más próxima. Las revisiones también usan la que tenga cuota.
+
 ## Codex CLI (T-034, en preparación)
 
 Sesión iniciada con ChatGPT Plus (`codex login status`). **Ruta:** `codex` está en `~/.local/share/mise/installs/node/lts/bin`; en el PATH de ssh/del servicio solo suele estar el shim de mise (`~/.local/share/mise/shims/codex`). Al escribir `run_codex`, comprobar el PATH del servicio o fijar la ruta completa en la config (`"codex"`).
