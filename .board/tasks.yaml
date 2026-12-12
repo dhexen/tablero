@@ -162,8 +162,9 @@ tasks:
         notes: "Publicar en uso.json los límites de Claude y de Codex por separado (conservando las claves actuales para no romper index.html) y mostrarlos en index.html; en la ficha/informe indicar qué herramienta y modelo hizo cada parte (agent_model con el prefijo codex/). Ajustar tests/ de Chrome y comprobarlo con `cd tests && npm test`."
         result: "La subtarea 5 está hecha y comprometida como `64a9425`. Pasan las 40 pruebas de Python, `npm test` (21 pruebas) y pyflakes. - `uso.json`: Claude sigue en las claves de siempre (`five_hour`, `seven_day`), así que el `index.html` antiguo no se rompe. El uso de Codex va aparte, dentro de `codex: {updat"
       - title: Documentar
-        status: en_curso
+        status: hecho
         notes: "Actualizar agente/README.md y la sección «Agente del PC Linux» de CLAUDE.md (relevo, agent_engine, engines, espera por cuota, cómo hacer que Codex lea CLAUDE.md). Pasar todas las pruebas: python3 -m unittest discover -s tests -p \"test_*.py\" y npm test."
+        result: "He documentado el relevo entre Claude y Codex en `agente/README.md` y en la sección «Agente del PC Linux» de `CLAUDE.md`. Lo he comprometido como `7a2ede7`. Las pruebas pasan: 40 de Python y 21 de `npm test`. Solo he tocado documentación, no código. - `agente/README.md`: - Relevo: cómo funciona (`li"
   - id: T-035
     title: "Consumo de OpenAI"
     description: "Tenemos el consumo semanal y diario de claude, estaría bien poner también lo mismo para OpenAI"
